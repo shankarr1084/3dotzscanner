@@ -1,0 +1,30 @@
+name: scanner
+description: Secure, on-device document scanner (iOS + Android).
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.50.0"
+
+# Versions resolved with Flutter 3.50.1 / Dart 3.14 (2026-11-21); pubspec.lock
+# is committed and CI enforces it. Dependencies for later iterations are listed in
+# docs/ADR-0001-framework-and-security.md and added with `flutter pub add`.
+dependencies:
+  flutter:
+    sdk: flutter
+  cryptography: ^2.7.0            # AES-256-GCM API (pure Dart fallback)
+  cryptography_flutter: ^2.3.2    # native AES-GCM via CryptoKit / javax.crypto
+  flutter_secure_storage: ^11.2.0 # Keychain / AndroidKeyStore-backed storage for the KEK
+  share_plus: ^13.3.1             # UIActivityViewController / Android Sharesheet
+  path_provider: ^2.1.5           # app-private support/cache directories
+  material_ui: ^1.11.1            # Material widgets (split out of the Flutter SDK in 3.47)
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  mocktail: ^1.0.4
+
+flutter:
+  uses-material-design: true

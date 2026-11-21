@@ -1,0 +1,36 @@
+# Next steps (manual)
+
+## Environment
+- [ ] Install Flutter (stable). Run `flutter create` as described in `docs/NATIVE_SNIPPETS.md`, then apply the snippets.
+- [ ] `flutter pub upgrade --major-versions`. The versions in `pubspec.yaml` are unverified. **Commit `pubspec.lock`**: CI uses `--enforce-lockfile` and fails without it.
+- [ ] `dart format lib test && flutter analyze && flutter test`. The tests were written but **not yet run**.
+- [ ] Choose the final bundle ID / application ID (placeholder: `com.threedotz.scanner`).
+
+## Apple
+- [ ] Apple Developer Program enrolment; register the App ID.
+- [ ] Distribution certificate (.p12) and App Store provisioning profile.
+- [ ] App Store Connect: create the app record; create an API key (.p8, key ID, issuer ID).
+- [ ] App Privacy answers and export compliance (see `docs/DATA_SAFETY.md`); camera usage string.
+- [ ] Create the `iosAppStore` Xcode scheme and build configurations (`docs/NATIVE_SNIPPETS.md` → iOS → Flavor).
+
+## Google
+- [ ] Play Console account; create the app; enrol in Play App Signing.
+- [ ] Upload keystore: `keytool -genkey -v -keystore upload.jks -keyalg RSA -keysize 4096 -validity 10000 -alias upload`. Back it up offline.
+- [ ] Service account with release permission for the Play Developer API.
+- [ ] Data Safety form (see `docs/DATA_SAFETY.md`).
+- [ ] Verify that all native libraries are 16 KB-page aligned (Play Console → App bundle explorer).
+
+## GitHub
+- [ ] Environments `android-production` and `ios-production` with required reviewers.
+- [ ] Secrets:
+  - Android: `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`
+  - iOS: `IOS_CERT_P12_B64`, `IOS_CERT_PASSWORD`, `IOS_PROFILE_B64`, `CI_KEYCHAIN_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`
+- [ ] Repository **variables** (not secrets), used to fill `ios/ExportOptions.plist`: `IOS_TEAM_ID`, `IOS_BUNDLE_ID`, `IOS_PROFILE_NAME`.
+- [ ] Secrets are scoped to the `*-production` environments. The shared `verify` gate deliberately gets none.
+- [ ] Branch protection on `main`: require the CI workflow; protect `ios-v*` and `android-v*` tags.
+- [ ] Pin third-party actions to commit SHAs (Dependabot will keep them updated).
+
+## Legal / product
+- [ ] Publish a privacy policy URL (required by both stores).
+- [ ] Decide the key-loss UX: data is device-bound. Add the encrypted export (ROADMAP) or an explicit warning.
+- [ ] Penetration test before launch (MASVS L2 for storage and crypto).

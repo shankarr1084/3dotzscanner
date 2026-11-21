@@ -1,0 +1,58 @@
+name: Android Play Store release
+on:
+  push:
+    tags: ['android-v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/_verify.yml
+
+  build-and-publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: android-production   # required reviewers gate the upload
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Tag must point at a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Decode upload keystore
+        run: echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      - name: Build AAB
+        run: >
+          flutter build appbundle --release --flavor androidPlayStore
+          -t lib/main_android_playstore.dart
+          --build-name="${GITHUB_REF_NAME#android-v}"
+          --build-number="${{ github.run_number }}"
+          --obfuscate --split-debug-info=build/symbols
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Keep symbols for crash de-obfuscation (never shipped)
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-symbols-${{ github.ref_name }}
+          path: |
+            build/symbols
+            build/app/outputs/mapping/androidPlayStoreRelease/mapping.txt
+          retention-days: 90
+      - uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.threedotz.scanner
+          releaseFiles: build/app/outputs/bundle/androidPlayStoreRelease/*.aab
+          track: internal
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"

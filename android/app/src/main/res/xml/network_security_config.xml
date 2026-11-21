@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No cleartext anywhere. Release builds have no INTERNET permission at all;
+     add certificate pins here (with a backup pin) if sync is ever introduced. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

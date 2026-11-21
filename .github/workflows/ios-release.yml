@@ -1,0 +1,86 @@
+name: iOS App Store release
+on:
+  push:
+    tags: ['ios-v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/_verify.yml
+
+  build-and-publish:
+    needs: verify
+    runs-on: macos-latest   # pin the Xcode version Apple currently requires for submission
+    environment: ios-production   # required reviewers gate the upload
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Tag must point at a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Install signing certificate, profile and API key
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          echo "$IOS_CERT_P12_B64" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KC"
+          security list-keychain -d user -s "$KC"
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$IOS_PROFILE_B64" | base64 -d > ~/Library/MobileDevice/Provisioning\ Profiles/app.mobileprovision
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+        env:
+          KC_PASS: ${{ secrets.CI_KEYCHAIN_PASSWORD }}
+          IOS_CERT_P12_B64: ${{ secrets.IOS_CERT_P12_B64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROFILE_B64: ${{ secrets.IOS_PROFILE_B64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      - name: Fill ExportOptions.plist from repository variables
+        run: |
+          set -euo pipefail
+          for v in IOS_TEAM_ID IOS_BUNDLE_ID IOS_PROFILE_NAME; do
+            [ -n "${!v}" ] || { echo "::error::Repository variable $v is not set"; exit 1; }
+          done
+          P=ios/ExportOptions.plist
+          /usr/libexec/PlistBuddy -c "Set :teamID $IOS_TEAM_ID" "$P"
+          /usr/libexec/PlistBuddy -c "Delete :provisioningProfiles" "$P"
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles dict" "$P"
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$IOS_BUNDLE_ID string $IOS_PROFILE_NAME" "$P"
+        env:
+          IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+          IOS_PROFILE_NAME: ${{ vars.IOS_PROFILE_NAME }}
+      - name: Build IPA
+        run: >
+          flutter build ipa --release --flavor iosAppStore
+          -t lib/main_ios_appstore.dart
+          --build-name="${GITHUB_REF_NAME#ios-v}"
+          --build-number="${{ github.run_number }}"
+          --export-options-plist=ios/ExportOptions.plist
+          --obfuscate --split-debug-info=build/symbols
+      - name: Keep symbols for crash de-obfuscation (never shipped)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-symbols-${{ github.ref_name }}
+          path: build/symbols
+          retention-days: 90
+      - name: Upload to TestFlight
+        run: >
+          xcrun altool --upload-app --type ios -f build/ios/ipa/*.ipa
+          --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
+          rm -f "$RUNNER_TEMP/cert.p12" ~/Library/MobileDevice/Provisioning\ Profiles/app.mobileprovision
+          rm -rf ~/.appstoreconnect/private_keys

@@ -1,0 +1,77 @@
+plugins {
+    id("com.android.application")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+android {
+    namespace = "com.threedotz.scanner"
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        applicationId = "com.threedotz.scanner"
+        // flutter_secure_storage needs 23+; 26 drops very old, unpatched devices.
+        minSdk = maxOf(flutter.minSdkVersion, 26)
+        targetSdk = flutter.targetSdkVersion // keep at the level Play requires (36+)
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+    }
+
+    // One flavor per store, matching lib/main_android_playstore.dart.
+    flavorDimensions += "store"
+    productFlavors {
+        create("androidPlayStore") {
+            dimension = "store"
+            applicationId = "com.threedotz.scanner"
+        }
+    }
+
+    // Upload key comes from CI environment variables only; never committed.
+    val keystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Local `flutter run --release` falls back to debug keys; CI always
+            // provides the upload key (android-release.yml).
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    // Uncompressed, page-aligned native libs: required for 16 KB page devices.
+    packaging {
+        jniLibs { useLegacyPackaging = false }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+flutter {
+    source = "../.."
+}

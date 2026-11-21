@@ -1,0 +1,17 @@
+.dart_tool/
+.packages
+build/
+coverage/
+.flutter-plugins*
+*.iml
+.idea/
+.DS_Store
+# signing material must never be committed
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+key.properties
+google-services.json
+GoogleService-Info.plist

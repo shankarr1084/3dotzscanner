@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template. TEAM_ID / BUNDLE_ID / PROFILE_NAME are placeholders that the iOS
+  release workflow fills from repository variables (IOS_TEAM_ID, IOS_BUNDLE_ID,
+  IOS_PROFILE_NAME). None of these values are secret, but keeping them out of
+  the repo lets the same file serve forks and local builds.
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>destination</key>
+	<string>export</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>teamID</key>
+	<string>TEAM_ID</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>BUNDLE_ID</key>
+		<string>PROFILE_NAME</string>
+	</dict>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>
