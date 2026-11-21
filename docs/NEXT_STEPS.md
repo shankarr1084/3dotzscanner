@@ -1,9 +1,9 @@
 # Next steps (manual)
 
 ## Environment
-- [ ] Install Flutter (stable). Run `flutter create` as described in `docs/NATIVE_SNIPPETS.md`, then apply the snippets.
-- [ ] `flutter pub upgrade --major-versions`. The versions in `pubspec.yaml` are unverified. **Commit `pubspec.lock`**: CI uses `--enforce-lockfile` and fails without it.
-- [ ] `dart format lib test && flutter analyze && flutter test`. The tests were written but **not yet run**.
+- [x] Install Flutter (stable). Run `flutter create` as described in `docs/NATIVE_SNIPPETS.md`, then apply the snippets.
+- [x] `flutter pub upgrade --major-versions`. The versions in `pubspec.yaml` are unverified. **Commit `pubspec.lock`**: CI uses `--enforce-lockfile` and fails without it.
+- [x] `dart format lib test && flutter analyze && flutter test`: all pass (60 tests as of iteration 2).
 - [ ] Choose the final bundle ID / application ID (placeholder: `com.threedotz.scanner`).
 
 ## Iteration 2 follow-ups
@@ -17,7 +17,8 @@
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.
 - [ ] App Store Connect: create the app record; create an API key (.p8, key ID, issuer ID).
 - [ ] App Privacy answers and export compliance (see `docs/DATA_SAFETY.md`); camera usage string.
-- [ ] Create the `iosAppStore` Xcode scheme and build configurations (`docs/NATIVE_SNIPPETS.md` → iOS → Flavor).
+- [x] Create the `iosAppStore` Xcode scheme and build configurations (`docs/NATIVE_SNIPPETS.md` → iOS → Flavor). Done; the plain `Runner` scheme is kept for `flutter run` without a flavor.
+- [ ] iOS builds use Swift Package Manager, not CocoaPods (CocoaPods would not install on the Intel dev Mac). Keep it that way when adding plugins, or set up CocoaPods first.
 
 ## Google
 - [ ] Play Console account; create the app; enrol in Play App Signing.
