@@ -75,3 +75,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Theme.AppCompat for LaunchTheme (local_auth requirement on Android <= 8).
+    implementation("androidx.appcompat:appcompat:1.7.1")
+}

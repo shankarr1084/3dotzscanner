@@ -1,8 +1,8 @@
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import '../core/security/encryption_service.dart';
+import '../core/util/ids.dart';
 
 /// Encrypted blob storage, one `<id>.3dz` file per page or document.
 /// Plaintext never touches disk through this class except via [decryptToFile],
@@ -17,12 +17,11 @@ class DocumentRepository {
   final Directory _root;
   final EncryptionService _enc;
   static const _ext = '.3dz';
-  static final _idPattern = RegExp(r'^[0-9a-f]{32}$');
 
   /// Saves [bytes] (e.g. a JPEG page or PDF) encrypted; returns the new id.
   Future<String> save(Uint8List bytes) async {
     await _root.create(recursive: true);
-    final id = _newId();
+    final id = newId();
     final blob = await _enc.encryptBytes(bytes);
     final tmp = File('${_root.path}/$id.tmp');
     try {
@@ -67,15 +66,7 @@ class DocumentRepository {
 
   String _path(String id) {
     // Ids are generated internally; reject anything else (path traversal).
-    if (!_idPattern.hasMatch(id)) throw ArgumentError.value(id, 'id');
+    if (!isValidId(id)) throw ArgumentError.value(id, 'id');
     return '${_root.path}/$id$_ext';
-  }
-
-  static String _newId() {
-    final r = Random.secure();
-    return List.generate(
-      16,
-      (_) => r.nextInt(256),
-    ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 }

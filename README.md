@@ -15,27 +15,39 @@ lib/
 ├── main.dart                      # dev entrypoint (picks flavor by platform)
 ├── main_ios_appstore.dart         # release entrypoint, flavor iosAppStore
 ├── main_android_playstore.dart    # release entrypoint, flavor androidPlayStore
-├── bootstrap.dart                 # composition root: keys, repo, share, lifecycle
-├── app.dart                       # MaterialApp (UI arrives in iteration 2)
+├── bootstrap.dart                 # composition root: keys, DB, services -> ProviderScope
+├── app.dart                       # MaterialApp.router, dynamic colour, lock overlay
+├── app/
+│   ├── providers.dart             # Riverpod providers (services overridden in bootstrap)
+│   └── router.dart                # go_router routes
 ├── core/
 │   ├── config/flavor.dart         # Flavor enum + AppConfig
+│   ├── imaging/image_ops.dart     # rotate/crop/filters/thumbnails in isolates; strips EXIF
 │   ├── logging/safe_logger.dart   # the only logger; logs nothing in release builds
-│   └── security/
-│       ├── encryption_service.dart        # interface + DecryptionException
-│       ├── aes_gcm_encryption_service.dart# chunked AES-256-GCM envelope encryption
-│       ├── secure_file_format.dart        # "3DZS" on-disk header
-│       ├── key_wrapper.dart               # DEK wrapping (software now, hardware later)
-│       ├── key_store.dart                 # KEK interface + KeyUnavailableException
-│       ├── secure_key_store.dart          # Keychain / AndroidKeyStore-backed KEK
-│       ├── secure_window.dart             # FLAG_SECURE / iOS cover channel
-│       └── lifecycle_guard.dart           # drop keys on background, purge on resume
+│   ├── security/
+│   │   ├── encryption_service.dart        # interface + DecryptionException
+│   │   ├── aes_gcm_encryption_service.dart# chunked AES-256-GCM envelope encryption
+│   │   ├── secure_file_format.dart        # "3DZS" on-disk header
+│   │   ├── key_wrapper.dart               # DEK wrapping (software now, hardware later)
+│   │   ├── key_store.dart                 # KEK interface + KeyUnavailableException
+│   │   ├── secure_key_store.dart          # Keychain / AndroidKeyStore-backed KEK
+│   │   ├── db_key.dart                    # HKDF: KEK -> SQLCipher key
+│   │   ├── secure_window.dart             # FLAG_SECURE / iOS cover channel
+│   │   └── lifecycle_guard.dart           # drop keys on background, purge on resume
+│   ├── ui/                        # EncryptedImage, formatting helpers
+│   └── util/ids.dart              # random 128-bit ids
 ├── data/
 │   ├── document_repository.dart   # encrypted blob I/O (<id>.3dz)
-│   └── db/                        # iteration 2: drift + SQLCipher index
+│   ├── document_store.dart        # documents = blobs + index; thumbnails; orphan sweep
+│   ├── settings_repository.dart   # preferences in the encrypted DB
+│   └── db/                        # drift schema (+ generated .g.dart) and SQLCipher open
 └── features/
-    ├── scan/scan_flow.dart        # Camera -> Edit -> Save encrypted
+    ├── scan/                      # ScanFlow, cunning_document_scanner adapter, scan actions
+    ├── editor/                    # page editor: crop, rotate, filters, brightness/contrast
+    ├── documents/                 # list, detail, page viewer
+    ├── lock/                      # app lock (local_auth) + lock screen
+    ├── settings/                  # settings screen
     ├── share/share_service.dart   # Decrypt -> share sheet -> cleanup
-    ├── documents/                 # iteration 2: list/detail UI
     ├── pdf/                       # iteration 3: PDF engine
     └── ocr/                       # iteration 4: on-device OCR
 test/                              # mirrors lib/; helpers/memory_key_store.dart
@@ -64,6 +76,7 @@ flutter run --flavor iosAppStore      -t lib/main_ios_appstore.dart
 
 ```
 flutter pub get
+dart run build_runner build --delete-conflicting-outputs   # only after changing the drift schema
 dart format --output=none --set-exit-if-changed lib test
 flutter analyze --fatal-infos
 flutter test

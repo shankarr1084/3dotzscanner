@@ -1,0 +1,364 @@
+import 'package:drift/drift.dart';
+
+import '../core/imaging/image_ops.dart';
+import '../core/logging/safe_logger.dart';
+import '../core/util/ids.dart';
+import 'db/app_database.dart';
+import 'document_repository.dart';
+
+class DocumentSummary {
+  const DocumentSummary({
+    required this.id,
+    required this.title,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.pageCount,
+    required this.coverThumbnailId,
+  });
+
+  final String id;
+  final String title;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final int pageCount;
+  final String? coverThumbnailId;
+}
+
+class PageInfo {
+  const PageInfo({
+    required this.id,
+    required this.position,
+    required this.thumbnailId,
+  });
+
+  final String id;
+  final int position;
+  final String? thumbnailId;
+}
+
+class DocumentDetail {
+  const DocumentDetail({
+    required this.id,
+    required this.title,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.pages,
+    required this.tags,
+  });
+
+  final String id;
+  final String title;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final List<PageInfo> pages;
+  final List<String> tags;
+}
+
+/// Documents = encrypted page blobs ([DocumentRepository]) + the encrypted
+/// index ([AppDatabase]). Every blob this class creates is referenced from
+/// the index; [sweepOrphans] removes blobs left behind by a crash.
+class DocumentStore {
+  DocumentStore({
+    required AppDatabase db,
+    required DocumentRepository blobs,
+    ImageOps imageOps = const ImageOps(),
+    DateTime Function()? clock,
+  }) : _db = db,
+       _blobs = blobs,
+       _ops = imageOps,
+       _now = clock ?? DateTime.now;
+
+  final AppDatabase _db;
+  final DocumentRepository _blobs;
+  final ImageOps _ops;
+  final DateTime Function() _now;
+
+  static const maxTitleLength = 200;
+  static const maxTagLength = 40;
+
+  // ---- queries -------------------------------------------------------------
+
+  /// Newest first. [query] filters by title (case-insensitive substring).
+  Stream<List<DocumentSummary>> watchAll({String query = ''}) {
+    final q = query.trim();
+    return _db
+        .customSelect(
+          'SELECT d.id, d.title, d.created_at, d.updated_at, '
+          '(SELECT COUNT(*) FROM pages p WHERE p.document_id = d.id) '
+          'AS page_count, '
+          '(SELECT p.thumbnail_id FROM pages p WHERE p.document_id = d.id '
+          'ORDER BY p.position LIMIT 1) AS cover '
+          'FROM documents d '
+          "${q.isEmpty ? '' : "WHERE d.title LIKE ? ESCAPE '\\' "}"
+          'ORDER BY d.updated_at DESC',
+          variables: [
+            if (q.isNotEmpty) Variable.withString('%${_escapeLike(q)}%'),
+          ],
+          readsFrom: {_db.documents, _db.pages},
+        )
+        .watch()
+        .map(
+          (rows) => [
+            for (final r in rows)
+              DocumentSummary(
+                id: r.read<String>('id'),
+                title: r.read<String>('title'),
+                createdAt: r.read<DateTime>('created_at'),
+                updatedAt: r.read<DateTime>('updated_at'),
+                pageCount: r.read<int>('page_count'),
+                coverThumbnailId: r.readNullable<String>('cover'),
+              ),
+          ],
+        );
+  }
+
+  /// Emits null once the document is deleted.
+  Stream<DocumentDetail?> watch(String id) {
+    final docQuery = _db.select(_db.documents)..where((d) => d.id.equals(id));
+    return docQuery.watchSingleOrNull().asyncMap((doc) async {
+      if (doc == null) return null;
+      final pages =
+          await (_db.select(_db.pages)
+                ..where((p) => p.documentId.equals(id))
+                ..orderBy([(p) => OrderingTerm.asc(p.position)]))
+              .get();
+      final tags =
+          await (_db.select(_db.tags)
+                ..where((t) => t.documentId.equals(id))
+                ..orderBy([(t) => OrderingTerm.asc(t.tag)]))
+              .get();
+      return DocumentDetail(
+        id: doc.id,
+        title: doc.title,
+        createdAt: doc.createdAt,
+        updatedAt: doc.updatedAt,
+        pages: [
+          for (final p in pages)
+            PageInfo(
+              id: p.id,
+              position: p.position,
+              thumbnailId: p.thumbnailId,
+            ),
+        ],
+        tags: [for (final t in tags) t.tag],
+      );
+    });
+  }
+
+  Future<Uint8List> readPage(String pageId) => _blobs.read(pageId);
+
+  Future<Uint8List> readThumbnail(String thumbnailId) =>
+      _blobs.read(thumbnailId);
+
+  // ---- mutations -----------------------------------------------------------
+
+  /// Indexes already-encrypted [pageIds] (from ScanFlow) as a new document
+  /// and creates their thumbnails. Returns the document id.
+  Future<String> create(List<String> pageIds, {String? title}) async {
+    if (pageIds.isEmpty) throw ArgumentError.value(pageIds, 'pageIds');
+    final thumbs = await _thumbnailsFor(pageIds);
+    final id = newId();
+    final now = _now();
+    try {
+      await _db.transaction(() async {
+        await _db
+            .into(_db.documents)
+            .insert(
+              DocumentsCompanion.insert(
+                id: id,
+                title: cleanTitle(title ?? defaultTitle(now)),
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+        await _insertPages(id, pageIds, thumbs, startAt: 0);
+      });
+    } catch (_) {
+      await _deleteBlobs(thumbs.whereType<String>());
+      rethrow;
+    }
+    return id;
+  }
+
+  /// Appends [pageIds] to the end of document [id].
+  Future<void> addPages(String id, List<String> pageIds) async {
+    if (pageIds.isEmpty) return;
+    final thumbs = await _thumbnailsFor(pageIds);
+    try {
+      await _db.transaction(() async {
+        final maxPos = _db.pages.position.max();
+        final row =
+            await (_db.selectOnly(_db.pages)
+                  ..addColumns([maxPos])
+                  ..where(_db.pages.documentId.equals(id)))
+                .getSingle();
+        final start = (row.read(maxPos) ?? -1) + 1;
+        await _insertPages(id, pageIds, thumbs, startAt: start);
+        await _touch(id);
+      });
+    } catch (_) {
+      await _deleteBlobs(thumbs.whereType<String>());
+      rethrow;
+    }
+  }
+
+  Future<void> rename(String id, String title) async {
+    await (_db.update(_db.documents)..where((d) => d.id.equals(id))).write(
+      DocumentsCompanion(
+        title: Value(cleanTitle(title)),
+        updatedAt: Value(_now()),
+      ),
+    );
+  }
+
+  Future<void> setTags(String id, Iterable<String> tags) async {
+    final cleaned = {for (final t in tags) ?cleanTag(t)};
+    await _db.transaction(() async {
+      await (_db.delete(_db.tags)..where((t) => t.documentId.equals(id))).go();
+      for (final t in cleaned) {
+        await _db
+            .into(_db.tags)
+            .insert(TagsCompanion.insert(documentId: id, tag: t));
+      }
+      await _touch(id);
+    });
+  }
+
+  /// Removes the index rows first, then the blobs. If deleting a blob fails,
+  /// the orphan is collected by [sweepOrphans] at next startup.
+  Future<void> delete(String id) async {
+    final pages = await (_db.select(
+      _db.pages,
+    )..where((p) => p.documentId.equals(id))).get();
+    await (_db.delete(_db.documents)..where((d) => d.id.equals(id))).go();
+    await _deleteBlobs([
+      for (final p in pages) ...[p.id, ?p.thumbnailId],
+    ]);
+  }
+
+  /// Deletes one page. Deleting the last page deletes the document.
+  Future<void> deletePage(String documentId, String pageId) async {
+    final page = await (_db.select(
+      _db.pages,
+    )..where((p) => p.id.equals(pageId))).getSingleOrNull();
+    if (page == null || page.documentId != documentId) return;
+    var removedDocument = false;
+    await _db.transaction(() async {
+      await (_db.delete(_db.pages)..where((p) => p.id.equals(pageId))).go();
+      final remaining =
+          await (_db.select(_db.pages)
+                ..where((p) => p.documentId.equals(documentId))
+                ..orderBy([(p) => OrderingTerm.asc(p.position)]))
+              .get();
+      if (remaining.isEmpty) {
+        await (_db.delete(
+          _db.documents,
+        )..where((d) => d.id.equals(documentId))).go();
+        removedDocument = true;
+        return;
+      }
+      for (var i = 0; i < remaining.length; i++) {
+        if (remaining[i].position != i) {
+          await (_db.update(_db.pages)
+                ..where((p) => p.id.equals(remaining[i].id)))
+              .write(PagesCompanion(position: Value(i)));
+        }
+      }
+      await _touch(documentId);
+    });
+    await _deleteBlobs([page.id, ?page.thumbnailId]);
+    if (removedDocument) SafeLogger.event('document_removed_last_page');
+  }
+
+  /// Deletes blobs that no index row references: pages saved by a scan that
+  /// was interrupted before indexing, or blobs whose delete failed. Call only
+  /// at startup, when no scan can be in flight.
+  Future<int> sweepOrphans() async {
+    final referenced = <String>{};
+    for (final p in await _db.select(_db.pages).get()) {
+      referenced.addAll([p.id, ?p.thumbnailId]);
+    }
+    var removed = 0;
+    for (final id in await _blobs.listIds()) {
+      if (!referenced.contains(id)) {
+        await _blobs.delete(id);
+        removed++;
+      }
+    }
+    if (removed > 0) SafeLogger.event('orphan_blobs_removed');
+    return removed;
+  }
+
+  // ---- helpers -------------------------------------------------------------
+
+  static String defaultTitle(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return 'Scan ${t.year}-${two(t.month)}-${two(t.day)} '
+        '${two(t.hour)}:${two(t.minute)}';
+  }
+
+  static String cleanTitle(String title) {
+    var t = title.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), ' ').trim();
+    if (t.isEmpty) t = 'Untitled';
+    return t.length > maxTitleLength ? t.substring(0, maxTitleLength) : t;
+  }
+
+  static String? cleanTag(String tag) {
+    final t = tag.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '').trim();
+    if (t.isEmpty) return null;
+    return (t.length > maxTagLength ? t.substring(0, maxTagLength) : t)
+        .toLowerCase();
+  }
+
+  static String _escapeLike(String s) =>
+      s.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+
+  /// One thumbnail blob per page; null where the page can't be decoded.
+  Future<List<String?>> _thumbnailsFor(List<String> pageIds) async {
+    final out = <String?>[];
+    for (final pageId in pageIds) {
+      try {
+        final page = await _blobs.read(pageId);
+        out.add(await _blobs.save(await _ops.thumbnail(page)));
+      } on ImageDecodeException {
+        out.add(null);
+      }
+    }
+    return out;
+  }
+
+  Future<void> _insertPages(
+    String documentId,
+    List<String> pageIds,
+    List<String?> thumbs, {
+    required int startAt,
+  }) async {
+    for (var i = 0; i < pageIds.length; i++) {
+      await _db
+          .into(_db.pages)
+          .insert(
+            PagesCompanion.insert(
+              id: pageIds[i],
+              documentId: documentId,
+              position: startAt + i,
+              thumbnailId: Value(thumbs[i]),
+            ),
+          );
+    }
+  }
+
+  Future<void> _touch(String id) =>
+      (_db.update(_db.documents)..where((d) => d.id.equals(id))).write(
+        DocumentsCompanion(updatedAt: Value(_now())),
+      );
+
+  Future<void> _deleteBlobs(Iterable<String> ids) async {
+    for (final id in ids) {
+      try {
+        await _blobs.delete(id);
+      } on Exception catch (e) {
+        SafeLogger.event('blob_delete_failed', errorType: e);
+      }
+    }
+  }
+}

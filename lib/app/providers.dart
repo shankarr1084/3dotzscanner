@@ -1,0 +1,55 @@
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/imaging/image_ops.dart';
+import '../data/document_repository.dart';
+import '../data/document_store.dart';
+import '../features/scan/scan_flow.dart';
+import '../features/share/share_service.dart';
+
+Never _overridden() => throw UnimplementedError('overridden in bootstrap');
+
+// ---- services (overridden in bootstrap / tests) ----------------------------
+
+final documentRepositoryProvider = Provider<DocumentRepository>(
+  (ref) => _overridden(),
+);
+final documentStoreProvider = Provider<DocumentStore>((ref) => _overridden());
+final shareServiceProvider = Provider<ShareService>((ref) => _overridden());
+final cameraCaptureProvider = Provider<PageCapture>((ref) => _overridden());
+final galleryCaptureProvider = Provider<PageCapture>((ref) => _overridden());
+final imageOpsProvider = Provider<ImageOps>((ref) => const ImageOps());
+
+// ---- data ------------------------------------------------------------------
+
+final documentSearchProvider = NotifierProvider<DocumentSearch, String>(
+  DocumentSearch.new,
+);
+
+class DocumentSearch extends Notifier<String> {
+  @override
+  String build() => '';
+  void set(String query) => state = query;
+}
+
+final documentListProvider = StreamProvider.autoDispose<List<DocumentSummary>>(
+  (ref) => ref
+      .watch(documentStoreProvider)
+      .watchAll(query: ref.watch(documentSearchProvider)),
+);
+
+final documentProvider = StreamProvider.autoDispose
+    .family<DocumentDetail?, String>(
+      (ref, id) => ref.watch(documentStoreProvider).watch(id),
+    );
+
+/// Decrypted thumbnails/pages live only while a widget shows them
+/// (autoDispose) and are dropped when the app goes to the background.
+final thumbnailProvider = FutureProvider.autoDispose.family<Uint8List, String>(
+  (ref, id) => ref.watch(documentStoreProvider).readThumbnail(id),
+);
+
+final pageImageProvider = FutureProvider.autoDispose.family<Uint8List, String>(
+  (ref, id) => ref.watch(documentStoreProvider).readPage(id),
+);

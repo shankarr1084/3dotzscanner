@@ -1,10 +1,12 @@
 # Roadmap
 
-## Iteration 2: UI shell and scan pipeline
+## Iteration 2: UI shell and scan pipeline (implemented, not yet tested on a device)
 - Riverpod 3 + go_router; Material 3 with dynamic colour and edge-to-edge layout.
 - `PageCapture` adapter over cunning_document_scanner (deletes the native temp JPEGs).
 - `PageEditor`: crop handles, rotate, filters (original / B&W / greyscale / magic colour), brightness/contrast.
-- Document list with encrypted thumbnails; drift + SQLCipher index (title, created, page ids, tags).
+  Implemented without OpenCV: B&W is a local-mean (Bradley) threshold, magic colour is normalise + contrast/saturation. Revisit with OpenCV (CLAHE) if quality is not good enough.
+- Document list with encrypted thumbnails; drift + SQLCipher index (title, created, page ids, tags). Title search; tags are editable but not yet filterable.
+- Not done in this iteration: page reordering (planned with the PDF engine), gallery import via `image_picker` (the scanner plugin's own photo picker is used instead).
 - App lock (`local_auth`) with an auto-lock timeout; FLAG_SECURE already on.
 
 ## Iteration 3: PDF engine

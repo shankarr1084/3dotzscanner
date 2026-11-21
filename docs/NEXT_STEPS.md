@@ -6,6 +6,12 @@
 - [ ] `dart format lib test && flutter analyze && flutter test`. The tests were written but **not yet run**.
 - [ ] Choose the final bundle ID / application ID (placeholder: `com.threedotz.scanner`).
 
+## Iteration 2 follow-ups
+- [ ] Test on real devices: scanning (ML Kit / VisionKit), the page editor, app lock with Face ID / fingerprint / passcode, sharing a page.
+- [ ] Check that the B&W and magic colour filters look good on real scans; the editor processes full-resolution pages in Dart, so check save time on a low-end Android phone.
+- [ ] SQLCipher (via `package:sqlite3` hooks, `source: sqlcipher`) links OpenSSL on Android: add the SQLCipher and OpenSSL licences to the app's licence notices, and confirm `libsqlcipher`/OpenSSL are 16 KB-aligned in the Play bundle explorer.
+- [ ] Decide whether the app lock should default to on (current) and which timeout (current: 30 s).
+
 ## Apple
 - [ ] Apple Developer Program enrolment; register the App ID.
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.

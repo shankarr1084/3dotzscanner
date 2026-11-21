@@ -1,14 +1,21 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- No INTERNET permission: the release app cannot reach the network.
          (Flutter adds INTERNET only to the debug/profile manifests.) -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- App lock (local_auth). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- tools:replace: cunning_document_scanner declares its own backup rules.
+         Ours already exclude every domain (including external storage, where
+         that plugin writes scans), so ours must win the manifest merge. -->
     <application
         android:label="3dotz Scanner"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:replace="android:dataExtractionRules,android:fullBackupContent"
         android:networkSecurityConfig="@xml/network_security_config"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
