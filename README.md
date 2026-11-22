@@ -44,11 +44,12 @@ lib/
 └── features/
     ├── scan/                      # ScanFlow, cunning_document_scanner adapter, scan actions
     ├── editor/                    # page editor: crop, rotate, filters, brightness/contrast
+    ├── annotate/                  # annotate & sign: editor, painter, signature pad
     ├── documents/                 # list, detail (select/split/merge), reorder, page viewer
     ├── lock/                      # app lock (local_auth) + lock screen
     ├── settings/                  # settings screen
     ├── share/share_service.dart   # Decrypt -> share sheet -> cleanup
-    ├── pdf/                       # PDF builder, export sheet, AES-256 encryption
+    ├── pdf/                       # PDF builder, export sheet, AES-256, annotation flattening
     └── ocr/                       # OCR engine (native channel), background indexer, text sheet
 test/                              # mirrors lib/; helpers/memory_key_store.dart
 ios/Runner/PrivacyInfo.xcprivacy   # Apple privacy manifest

@@ -7,6 +7,7 @@ import '../core/logging/safe_logger.dart';
 import '../core/util/ids.dart';
 import 'db/app_database.dart';
 import 'document_repository.dart';
+import 'annotations.dart';
 import 'ocr_text.dart';
 
 class DocumentSummary {
@@ -40,12 +41,14 @@ class PageInfo {
     required this.position,
     required this.thumbnailId,
     this.ocrStatus = OcrStatus.pending,
+    this.annotations = const [],
   });
 
   final String id;
   final int position;
   final String? thumbnailId;
   final OcrStatus ocrStatus;
+  final List<Annotation> annotations;
 }
 
 class DocumentDetail {
@@ -176,6 +179,7 @@ class DocumentStore {
               position: p.position,
               thumbnailId: p.thumbnailId,
               ocrStatus: OcrStatus.values[p.ocrStatus.clamp(0, 2)],
+              annotations: _decodeAnnotationsSafely(p.annotations),
             ),
         ],
         tags: [for (final t in tags) t.tag],
@@ -383,6 +387,54 @@ class DocumentStore {
       for (final m in (jsonDecode(json) as List<Object?>))
         OcrLine.fromJson((m! as Map<Object?, Object?>).cast<String, Object?>()),
     ];
+  }
+
+  // ---- annotations (ink, text, signatures) --------------------------------
+
+  /// Replaces the annotations of [pageId]. If [thumbnail] is given (the page
+  /// rendered with its annotations), it replaces the page's thumbnail; the
+  /// old thumbnail blob is deleted only after the index points at the new one.
+  Future<void> saveAnnotations(
+    String pageId,
+    List<Annotation> annotations, {
+    Uint8List? thumbnail,
+  }) async {
+    final newThumb = thumbnail == null ? null : await _blobs.save(thumbnail);
+    String? oldThumb;
+    try {
+      await _db.transaction(() async {
+        final page = await (_db.select(
+          _db.pages,
+        )..where((p) => p.id.equals(pageId))).getSingleOrNull();
+        if (page == null) throw StateError('page deleted');
+        oldThumb = page.thumbnailId;
+        await (_db.update(_db.pages)..where((p) => p.id.equals(pageId))).write(
+          PagesCompanion(
+            annotations: Value(
+              annotations.isEmpty ? null : encodeAnnotations(annotations),
+            ),
+            thumbnailId: newThumb == null
+                ? const Value.absent()
+                : Value(newThumb),
+          ),
+        );
+        await _touch(page.documentId);
+      });
+    } catch (_) {
+      if (newThumb != null) await _deleteBlobs([newThumb]);
+      rethrow;
+    }
+    if (newThumb != null && oldThumb != null) await _deleteBlobs([oldThumb!]);
+  }
+
+  /// A corrupt annotation entry must not make the document unopenable.
+  static List<Annotation> _decodeAnnotationsSafely(String? json) {
+    try {
+      return decodeAnnotations(json);
+    } on Object catch (e) {
+      SafeLogger.event('annotations_unreadable', errorType: e);
+      return const [];
+    }
   }
 
   /// Sets the page order of document [id]. [orderedPageIds] must contain

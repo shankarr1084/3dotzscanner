@@ -107,6 +107,12 @@ class ImageOps {
     return _encode(thumb, quality: 75);
   });
 
+  /// Any decodable image (e.g. a rendered PNG) to JPEG, without metadata.
+  Future<Uint8List> reencodeJpeg(
+    Uint8List bytes, {
+    int quality = jpegQuality,
+  }) => Isolate.run(() => _encode(_decode(bytes), quality: quality));
+
   /// Strips metadata and normalises orientation without other changes.
   Future<Uint8List> sanitize(Uint8List jpeg) =>
       Isolate.run(() => _encode(_decode(jpeg)));

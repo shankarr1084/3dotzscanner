@@ -6,7 +6,9 @@ import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../data/annotations.dart';
 import '../../data/ocr_text.dart';
+import 'pdf_annotations.dart';
 import 'pdf_aes256_encryption.dart';
 
 enum PdfPageSize {
@@ -95,9 +97,12 @@ class PdfBuilder {
     List<Uint8List> pages,
     PdfExportOptions options, {
     List<List<OcrLine>?>? text,
+    List<List<Annotation>>? annotations,
   }) {
     if (pages.isEmpty) throw ArgumentError.value(pages, 'pages');
-    return Isolate.run(() => buildSync(pages, options, text: text));
+    return Isolate.run(
+      () => buildSync(pages, options, text: text, annotations: annotations),
+    );
   }
 
   /// [compress] is off only in tests, to inspect the PDF structure.
@@ -105,10 +110,14 @@ class PdfBuilder {
     List<Uint8List> pages,
     PdfExportOptions options, {
     List<List<OcrLine>?>? text,
+    List<List<Annotation>>? annotations,
     bool compress = true,
   }) async {
     if (text != null && text.length != pages.length) {
       throw ArgumentError.value(text, 'text', 'one entry per page');
+    }
+    if (annotations != null && annotations.length != pages.length) {
+      throw ArgumentError.value(annotations, 'annotations', 'one per page');
     }
     final mark = options.watermark?.trim();
     if (mark != null &&
@@ -128,6 +137,7 @@ class PdfBuilder {
     for (final (index, page) in pages.indexed) {
       final image = _prepare(page, options.quality);
       final lines = text?[index];
+      final marks = annotations?[index] ?? const <Annotation>[];
       final format = switch (options.pageSize) {
         PdfPageSize.a4 => PdfPageFormat.a4,
         PdfPageSize.letter => PdfPageFormat.letter,
@@ -151,6 +161,16 @@ class PdfBuilder {
             alignment: pw.Alignment.center,
             children: [
               pw.Center(child: pw.Image(memory, fit: pw.BoxFit.contain)),
+              if (marks.isNotEmpty)
+                pw.CustomPaint(
+                  size: PdfPoint(oriented.width, oriented.height),
+                  foregroundPainter: (canvas, size) => paintPdfAnnotations(
+                    canvas,
+                    PageImageBox(size, image.width / image.height),
+                    textFont,
+                    marks,
+                  ),
+                ),
               if (lines != null && lines.isNotEmpty)
                 pw.CustomPaint(
                   size: PdfPoint(oriented.width, oriented.height),
@@ -183,26 +203,22 @@ class PdfBuilder {
     List<OcrLine> lines,
     double imageAspect,
   ) {
-    // Where BoxFit.contain put the image on the page (origin bottom-left).
-    final pageAspect = page.x / page.y;
-    final w = imageAspect > pageAspect ? page.x : page.y * imageAspect;
-    final h = imageAspect > pageAspect ? page.x / imageAspect : page.y;
-    final dx = (page.x - w) / 2, dy = (page.y - h) / 2;
+    final box = PageImageBox(page, imageAspect);
 
     for (final line in lines) {
       final text = String.fromCharCodes(
         line.text.runes.map((c) => c >= 0x20 && c <= 0xFF ? c : 0x20),
       ).trim();
       if (text.isEmpty) continue;
-      final lineH = line.height * h;
-      final targetW = line.width * w;
+      final lineH = line.height * box.h;
+      final targetW = line.width * box.w;
       if (lineH <= 0 || targetW <= 0) continue;
       final fontSize = lineH * 0.78;
       final natural = font.stringMetrics(text).width * fontSize;
       if (natural <= 0) continue;
-      final x = dx + line.left * w;
+      final x = box.x(line.left);
       // Baseline: bottom of the box plus Helvetica's descent (~0.21 em).
-      final y = dy + h - (line.top * h + lineH) + fontSize * 0.21;
+      final y = box.y(line.top + line.height) + fontSize * 0.21;
       canvas.drawString(
         font,
         fontSize,

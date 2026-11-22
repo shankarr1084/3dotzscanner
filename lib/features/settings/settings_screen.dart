@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../annotate/signature_pad_sheet.dart';
 import '../lock/app_lock.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -64,6 +65,13 @@ class SettingsScreen extends ConsumerWidget {
               if (picked != null) await controller.setTimeout(picked);
             },
           ),
+          if (ref.watch(savedSignatureProvider).value != null)
+            ListTile(
+              leading: const Icon(Icons.draw_outlined),
+              title: const Text('Delete saved signature'),
+              subtitle: const Text('You can draw a new one when signing'),
+              onTap: () => deleteSavedSignature(ref),
+            ),
           const _SectionHeader('Privacy'),
           const ListTile(
             leading: Icon(Icons.shield_outlined),

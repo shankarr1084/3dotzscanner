@@ -78,9 +78,10 @@ Future<void> bootstrap(Flavor flavor) async {
   // the background, on the device.
   OcrIndexer(store: store, engine: const PlatformOcrEngine()).start();
 
+  final settings = SettingsRepository(db);
   final lock = await AppLockController.load(
     authenticator: LocalAuthAuthenticator(),
-    settings: SettingsRepository(db),
+    settings: settings,
   );
 
   LifecycleGuard()
@@ -100,6 +101,7 @@ Future<void> bootstrap(Flavor flavor) async {
         documentRepositoryProvider.overrideWithValue(documents),
         documentStoreProvider.overrideWithValue(store),
         shareServiceProvider.overrideWithValue(share),
+        settingsRepositoryProvider.overrideWithValue(settings),
         cameraCaptureProvider.overrideWithValue(CunningPageCapture.camera()),
         galleryCaptureProvider.overrideWithValue(CunningPageCapture.gallery()),
         appLockProvider.overrideWithValue(lock),

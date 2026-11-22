@@ -17,6 +17,10 @@
 - [ ] Export compliance: the app now offers AES-256 PDF encryption to users, in addition to at-rest encryption. Re-check the App Store export-compliance answer (and `ITSAppUsesNonExemptEncryption`) and the Play Store declaration with this in mind.
 - [ ] Large documents: PDFs are built in memory; check a 50-page scan on a low-end Android phone.
 
+## Annotate & sign follow-ups
+- [ ] Try signing on real phones (finger and stylus); check signature size/thickness looks right when printed.
+- [ ] Legal note for the store listing/help: this is a drawn signature image, not a certified digital signature (no PKI / PAdES).
+
 ## Iteration 4 follow-ups
 - [ ] Test OCR quality on real scans (receipts, IDs, printed letters) on both platforms; check how long a 20-page document takes to index on a low-end Android phone.
 - [ ] Data Safety: read Google's ML Kit data-disclosure page (document scanner runs in Play services) and settle the Play form wording; see `docs/DATA_SAFETY.md`.

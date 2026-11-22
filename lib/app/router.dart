@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/util/ids.dart';
+import '../features/annotate/annotate_screen.dart';
 import '../features/documents/document_detail_screen.dart';
 import '../features/documents/documents_screen.dart';
 import '../features/documents/page_viewer_screen.dart';
@@ -35,6 +36,16 @@ final routerProvider = Provider<GoRouter>((ref) {
                   initialIndex:
                       int.tryParse(state.pathParameters['index']!) ?? 0,
                 ),
+                routes: [
+                  GoRoute(
+                    path: 'annotate',
+                    builder: (context, state) => AnnotateScreen(
+                      documentId: state.pathParameters['id']!,
+                      pageIndex:
+                          int.tryParse(state.pathParameters['index']!) ?? 0,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

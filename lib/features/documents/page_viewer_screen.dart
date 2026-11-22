@@ -3,8 +3,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
-import '../../core/ui/encrypted_image.dart';
 import '../../data/document_store.dart';
+import '../annotate/annotated_page.dart';
 import '../ocr/page_text_sheet.dart';
 import 'document_actions.dart';
 
@@ -68,6 +68,12 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
         title: Text('${index + 1} / ${doc.pages.length}'),
         actions: [
           IconButton(
+            tooltip: 'Annotate and sign',
+            icon: const Icon(Icons.draw_outlined),
+            onPressed: () =>
+                context.push('/doc/${doc.id}/page/$index/annotate'),
+          ),
+          IconButton(
             tooltip: 'Recognised text',
             icon: const Icon(Icons.text_snippet_outlined),
             onPressed: () =>
@@ -96,12 +102,9 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
         onPageChanged: (i) => setState(() => _index = i),
         itemBuilder: (context, i) => InteractiveViewer(
           maxScale: 5,
-          child: Center(
-            child: EncryptedImage(
-              provider: pageImageProvider(doc.pages[i].id),
-              fit: BoxFit.contain,
-              semanticLabel: 'Page ${i + 1}',
-            ),
+          child: AnnotatedPage(
+            pageId: doc.pages[i].id,
+            annotations: doc.pages[i].annotations,
           ),
         ),
       ),

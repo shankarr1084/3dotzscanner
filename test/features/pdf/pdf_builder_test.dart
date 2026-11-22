@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:scanner/data/annotations.dart';
 import 'package:scanner/data/ocr_text.dart';
 import 'package:scanner/features/pdf/pdf_builder.dart';
 
@@ -163,6 +164,72 @@ void main() {
   test('text list must match the page count', () {
     expect(
       PdfBuilder.buildSync([jpeg(10, 10)], const PdfExportOptions(), text: []),
+      throwsArgumentError,
+    );
+  });
+
+  test('annotations are flattened into the page as vector graphics', () async {
+    final marks = <Annotation>[
+      InkStroke(
+        points: [
+          for (var i = 0; i <= 20; i++)
+            NPoint(0.1 + i * 0.02, 0.2 + (i.isEven ? 0 : 0.03)),
+        ],
+        color: InkColor.blue,
+        width: 0.006,
+      ),
+      const InkStroke(
+        points: [NPoint(0.1, 0.4), NPoint(0.8, 0.4)],
+        color: InkColor.yellow,
+        width: 0.03,
+        highlighter: true,
+      ),
+      const TextNote(
+        position: NPoint(0.1, 0.55),
+        text: 'Approved 22/11',
+        color: InkColor.red,
+        size: 0.04,
+      ),
+      const SignatureStamp(
+        rect: NRect(0.5, 0.75, 0.4, 0.12),
+        strokes: [
+          [
+            NPoint(0, 0.8),
+            NPoint(0.2, 0.1),
+            NPoint(0.35, 0.9),
+            NPoint(0.5, 0.2),
+            NPoint(0.7, 0.8),
+            NPoint(1, 0.3),
+          ],
+        ],
+        color: InkColor.black,
+      ),
+    ];
+    final pdf = await PdfBuilder.buildSync(
+      [jpeg(600, 800)],
+      const PdfExportOptions(pageSize: PdfPageSize.fit),
+      annotations: [marks],
+      compress: false,
+    );
+    dump('annotated', pdf);
+    final text = String.fromCharCodes(pdf);
+    expect(text, contains('(Approved 22/11)'));
+    expect(
+      RegExp(r' c\b').allMatches(text).length,
+      greaterThan(10),
+      reason: 'smoothed strokes are cubic curves',
+    );
+    expect(text, matches(RegExp(r'/BM\s*/Multiply')));
+    expect(text, isNot(contains('/Annots')), reason: 'flattened, not a layer');
+  });
+
+  test('annotation list must match the page count', () {
+    expect(
+      PdfBuilder.buildSync(
+        [jpeg(10, 10)],
+        const PdfExportOptions(),
+        annotations: [],
+      ),
       throwsArgumentError,
     );
   });

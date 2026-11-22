@@ -17,8 +17,10 @@ Implemented (not yet tested on a device):
 - Password protection: AES-256, PDF Standard Security Handler V5/R6 (`pdf_aes256_encryption.dart`, on `package:pdf`'s encryption hook + `pointycastle`). Verified to open with the right password and refuse wrong/empty ones in pypdf and Apple PDFKit. Passwords are printable ASCII (no SASLprep in Dart).
 - Exported PDFs carry no Info dictionary or XMP metadata, a random document ID, and re-encoded page images (no EXIF).
 
+- Annotate and sign: pen (3 colours, 3 widths), highlighter, text notes, signature (drawn on a pad, optionally saved encrypted for reuse; placed, moved, resized), eraser, undo. Stored as vectors per page (schema v3), shown in the viewer and in re-rendered thumbnails; flattened into exported PDFs as vector page content (no removable /Annots layer). Verified by rendering the exported PDF.
+
 Not done yet:
-- Annotate and sign (draw on a page, signature stamp).
+- Zoom while annotating; moving/resizing pen strokes; annotation text in non-Latin scripts.
 - Compress existing documents in place (export presets only affect the shared PDF).
 - Non-Latin watermark text (needs an embedded font).
 

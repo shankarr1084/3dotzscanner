@@ -32,6 +32,11 @@ class Pages extends Table {
   /// The plain text is in the FTS5 table `page_text`. (Schema v2.)
   TextColumn get ocrLines => text().nullable()();
 
+  /// Ink, text and signature annotations, JSON (data/annotations.dart).
+  /// Never baked into the page image; flattened only into exported PDFs.
+  /// (Schema v3.)
+  TextColumn get annotations => text().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
@@ -62,7 +67,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -78,6 +83,9 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(pages, pages.ocrStatus);
         await m.addColumn(pages, pages.ocrLines);
         await _createTextIndex();
+      }
+      if (from < 3) {
+        await m.addColumn(pages, pages.annotations);
       }
     },
     beforeOpen: (details) async {

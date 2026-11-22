@@ -96,6 +96,7 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
           .build(
             pages,
             text: text,
+            annotations: [for (final p in doc.pages) p.annotations],
             _options.copyWith(
               watermark: () => mark.isEmpty ? null : mark,
               password: () => _protect ? _password.text : null,

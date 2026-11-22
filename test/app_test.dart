@@ -26,6 +26,8 @@ class MemorySettings implements SettingsRepository {
   };
   @override
   Future<int?> readInt(String key) async => int.tryParse(_values[key] ?? '');
+  @override
+  Future<void> delete(String key) async => _values.remove(key);
 }
 
 void main() {

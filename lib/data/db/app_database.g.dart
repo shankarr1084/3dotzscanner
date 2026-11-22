@@ -388,6 +388,17 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, PageRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _annotationsMeta = const VerificationMeta(
+    'annotations',
+  );
+  @override
+  late final GeneratedColumn<String> annotations = GeneratedColumn<String>(
+    'annotations',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -396,6 +407,7 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, PageRow> {
     thumbnailId,
     ocrStatus,
     ocrLines,
+    annotations,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -451,6 +463,15 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, PageRow> {
         ocrLines.isAcceptableOrUnknown(data['ocr_lines']!, _ocrLinesMeta),
       );
     }
+    if (data.containsKey('annotations')) {
+      context.handle(
+        _annotationsMeta,
+        annotations.isAcceptableOrUnknown(
+          data['annotations']!,
+          _annotationsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -484,6 +505,10 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, PageRow> {
         DriftSqlType.string,
         data['${effectivePrefix}ocr_lines'],
       ),
+      annotations: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}annotations'],
+      ),
     );
   }
 
@@ -505,6 +530,11 @@ class PageRow extends DataClass implements Insertable<PageRow> {
   /// Recognised lines with boxes, JSON (for the searchable-PDF text layer).
   /// The plain text is in the FTS5 table `page_text`. (Schema v2.)
   final String? ocrLines;
+
+  /// Ink, text and signature annotations, JSON (data/annotations.dart).
+  /// Never baked into the page image; flattened only into exported PDFs.
+  /// (Schema v3.)
+  final String? annotations;
   const PageRow({
     required this.id,
     required this.documentId,
@@ -512,6 +542,7 @@ class PageRow extends DataClass implements Insertable<PageRow> {
     this.thumbnailId,
     required this.ocrStatus,
     this.ocrLines,
+    this.annotations,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -525,6 +556,9 @@ class PageRow extends DataClass implements Insertable<PageRow> {
     map['ocr_status'] = Variable<int>(ocrStatus);
     if (!nullToAbsent || ocrLines != null) {
       map['ocr_lines'] = Variable<String>(ocrLines);
+    }
+    if (!nullToAbsent || annotations != null) {
+      map['annotations'] = Variable<String>(annotations);
     }
     return map;
   }
@@ -541,6 +575,9 @@ class PageRow extends DataClass implements Insertable<PageRow> {
       ocrLines: ocrLines == null && nullToAbsent
           ? const Value.absent()
           : Value(ocrLines),
+      annotations: annotations == null && nullToAbsent
+          ? const Value.absent()
+          : Value(annotations),
     );
   }
 
@@ -556,6 +593,7 @@ class PageRow extends DataClass implements Insertable<PageRow> {
       thumbnailId: serializer.fromJson<String?>(json['thumbnailId']),
       ocrStatus: serializer.fromJson<int>(json['ocrStatus']),
       ocrLines: serializer.fromJson<String?>(json['ocrLines']),
+      annotations: serializer.fromJson<String?>(json['annotations']),
     );
   }
   @override
@@ -568,6 +606,7 @@ class PageRow extends DataClass implements Insertable<PageRow> {
       'thumbnailId': serializer.toJson<String?>(thumbnailId),
       'ocrStatus': serializer.toJson<int>(ocrStatus),
       'ocrLines': serializer.toJson<String?>(ocrLines),
+      'annotations': serializer.toJson<String?>(annotations),
     };
   }
 
@@ -578,6 +617,7 @@ class PageRow extends DataClass implements Insertable<PageRow> {
     Value<String?> thumbnailId = const Value.absent(),
     int? ocrStatus,
     Value<String?> ocrLines = const Value.absent(),
+    Value<String?> annotations = const Value.absent(),
   }) => PageRow(
     id: id ?? this.id,
     documentId: documentId ?? this.documentId,
@@ -585,6 +625,7 @@ class PageRow extends DataClass implements Insertable<PageRow> {
     thumbnailId: thumbnailId.present ? thumbnailId.value : this.thumbnailId,
     ocrStatus: ocrStatus ?? this.ocrStatus,
     ocrLines: ocrLines.present ? ocrLines.value : this.ocrLines,
+    annotations: annotations.present ? annotations.value : this.annotations,
   );
   PageRow copyWithCompanion(PagesCompanion data) {
     return PageRow(
@@ -598,6 +639,9 @@ class PageRow extends DataClass implements Insertable<PageRow> {
           : this.thumbnailId,
       ocrStatus: data.ocrStatus.present ? data.ocrStatus.value : this.ocrStatus,
       ocrLines: data.ocrLines.present ? data.ocrLines.value : this.ocrLines,
+      annotations: data.annotations.present
+          ? data.annotations.value
+          : this.annotations,
     );
   }
 
@@ -609,14 +653,22 @@ class PageRow extends DataClass implements Insertable<PageRow> {
           ..write('position: $position, ')
           ..write('thumbnailId: $thumbnailId, ')
           ..write('ocrStatus: $ocrStatus, ')
-          ..write('ocrLines: $ocrLines')
+          ..write('ocrLines: $ocrLines, ')
+          ..write('annotations: $annotations')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, documentId, position, thumbnailId, ocrStatus, ocrLines);
+  int get hashCode => Object.hash(
+    id,
+    documentId,
+    position,
+    thumbnailId,
+    ocrStatus,
+    ocrLines,
+    annotations,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -626,7 +678,8 @@ class PageRow extends DataClass implements Insertable<PageRow> {
           other.position == this.position &&
           other.thumbnailId == this.thumbnailId &&
           other.ocrStatus == this.ocrStatus &&
-          other.ocrLines == this.ocrLines);
+          other.ocrLines == this.ocrLines &&
+          other.annotations == this.annotations);
 }
 
 class PagesCompanion extends UpdateCompanion<PageRow> {
@@ -636,6 +689,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
   final Value<String?> thumbnailId;
   final Value<int> ocrStatus;
   final Value<String?> ocrLines;
+  final Value<String?> annotations;
   final Value<int> rowid;
   const PagesCompanion({
     this.id = const Value.absent(),
@@ -644,6 +698,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
     this.thumbnailId = const Value.absent(),
     this.ocrStatus = const Value.absent(),
     this.ocrLines = const Value.absent(),
+    this.annotations = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PagesCompanion.insert({
@@ -653,6 +708,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
     this.thumbnailId = const Value.absent(),
     this.ocrStatus = const Value.absent(),
     this.ocrLines = const Value.absent(),
+    this.annotations = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        documentId = Value(documentId),
@@ -664,6 +720,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
     Expression<String>? thumbnailId,
     Expression<int>? ocrStatus,
     Expression<String>? ocrLines,
+    Expression<String>? annotations,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -673,6 +730,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
       if (thumbnailId != null) 'thumbnail_id': thumbnailId,
       if (ocrStatus != null) 'ocr_status': ocrStatus,
       if (ocrLines != null) 'ocr_lines': ocrLines,
+      if (annotations != null) 'annotations': annotations,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -684,6 +742,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
     Value<String?>? thumbnailId,
     Value<int>? ocrStatus,
     Value<String?>? ocrLines,
+    Value<String?>? annotations,
     Value<int>? rowid,
   }) {
     return PagesCompanion(
@@ -693,6 +752,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
       thumbnailId: thumbnailId ?? this.thumbnailId,
       ocrStatus: ocrStatus ?? this.ocrStatus,
       ocrLines: ocrLines ?? this.ocrLines,
+      annotations: annotations ?? this.annotations,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -718,6 +778,9 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
     if (ocrLines.present) {
       map['ocr_lines'] = Variable<String>(ocrLines.value);
     }
+    if (annotations.present) {
+      map['annotations'] = Variable<String>(annotations.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -733,6 +796,7 @@ class PagesCompanion extends UpdateCompanion<PageRow> {
           ..write('thumbnailId: $thumbnailId, ')
           ..write('ocrStatus: $ocrStatus, ')
           ..write('ocrLines: $ocrLines, ')
+          ..write('annotations: $annotations, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1577,6 +1641,7 @@ typedef $$PagesTableCreateCompanionBuilder =
       Value<String?> thumbnailId,
       Value<int> ocrStatus,
       Value<String?> ocrLines,
+      Value<String?> annotations,
       Value<int> rowid,
     });
 typedef $$PagesTableUpdateCompanionBuilder =
@@ -1587,6 +1652,7 @@ typedef $$PagesTableUpdateCompanionBuilder =
       Value<String?> thumbnailId,
       Value<int> ocrStatus,
       Value<String?> ocrLines,
+      Value<String?> annotations,
       Value<int> rowid,
     });
 
@@ -1642,6 +1708,11 @@ class $$PagesTableFilterComposer extends Composer<_$AppDatabase, $PagesTable> {
 
   ColumnFilters<String> get ocrLines => $composableBuilder(
     column: $table.ocrLines,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get annotations => $composableBuilder(
+    column: $table.annotations,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -1703,6 +1774,11 @@ class $$PagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get annotations => $composableBuilder(
+    column: $table.annotations,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$DocumentsTableOrderingComposer get documentId {
     final $$DocumentsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -1752,6 +1828,11 @@ class $$PagesTableAnnotationComposer
 
   GeneratedColumn<String> get ocrLines =>
       $composableBuilder(column: $table.ocrLines, builder: (column) => column);
+
+  GeneratedColumn<String> get annotations => $composableBuilder(
+    column: $table.annotations,
+    builder: (column) => column,
+  );
 
   $$DocumentsTableAnnotationComposer get documentId {
     final $$DocumentsTableAnnotationComposer composer = $composerBuilder(
@@ -1811,6 +1892,7 @@ class $$PagesTableTableManager
                 Value<String?> thumbnailId = const Value.absent(),
                 Value<int> ocrStatus = const Value.absent(),
                 Value<String?> ocrLines = const Value.absent(),
+                Value<String?> annotations = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PagesCompanion(
                 id: id,
@@ -1819,6 +1901,7 @@ class $$PagesTableTableManager
                 thumbnailId: thumbnailId,
                 ocrStatus: ocrStatus,
                 ocrLines: ocrLines,
+                annotations: annotations,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -1829,6 +1912,7 @@ class $$PagesTableTableManager
                 Value<String?> thumbnailId = const Value.absent(),
                 Value<int> ocrStatus = const Value.absent(),
                 Value<String?> ocrLines = const Value.absent(),
+                Value<String?> annotations = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PagesCompanion.insert(
                 id: id,
@@ -1837,6 +1921,7 @@ class $$PagesTableTableManager
                 thumbnailId: thumbnailId,
                 ocrStatus: ocrStatus,
                 ocrLines: ocrLines,
+                annotations: annotations,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

@@ -21,4 +21,7 @@ class SettingsRepository {
   };
 
   Future<int?> readInt(String key) async => int.tryParse(await read(key) ?? '');
+
+  Future<void> delete(String key) =>
+      (_db.delete(_db.settings)..where((s) => s.key.equals(key))).go();
 }
