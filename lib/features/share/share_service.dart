@@ -86,6 +86,15 @@ class ShareService {
     (plain) => plain.writeAsBytes(bytes, flush: true),
   );
 
+  /// Shares a file that [write] creates directly in the temp folder (e.g. a
+  /// large backup streamed to disk), with the same cleanup as [share].
+  Future<void> shareWritten({
+    required String fileName,
+    required String mimeType,
+    required Future<void> Function(File file) write,
+    Rect? origin,
+  }) => _shareVia(fileName, mimeType, origin, write);
+
   Future<void> _shareVia(
     String fileName,
     String mimeType,

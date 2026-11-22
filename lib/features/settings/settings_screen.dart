@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/providers.dart';
 import '../annotate/signature_pad_sheet.dart';
+import '../backup/backup_sheets.dart';
+import '../wipe/wipe_screens.dart';
 import '../lock/app_lock.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -72,6 +75,36 @@ class SettingsScreen extends ConsumerWidget {
               subtitle: const Text('You can draw a new one when signing'),
               onTap: () => deleteSavedSignature(ref),
             ),
+          const _SectionHeader('Backup'),
+          ListTile(
+            leading: const Icon(Icons.backup_outlined),
+            title: const Text('Create encrypted backup'),
+            subtitle: const Text(
+              'One password-protected file with all documents',
+            ),
+            onTap: () => showCreateBackupSheet(context),
+          ),
+          ListTile(
+            leading: const Icon(Icons.settings_backup_restore),
+            title: const Text('Restore from backup'),
+            subtitle: const Text('Adds documents from a 3dotz backup file'),
+            onTap: () => restoreFromBackup(context, ref),
+          ),
+          ListTile(
+            leading: Icon(
+              Icons.delete_forever_outlined,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            title: Text(
+              'Erase all data',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            subtitle: const Text(
+              'Destroys the encryption key and every document',
+            ),
+            onTap: () =>
+                showEraseAllDialog(context, ref.read(eraseAllDataProvider)),
+          ),
           const _SectionHeader('Privacy'),
           const ListTile(
             leading: Icon(Icons.shield_outlined),
@@ -86,7 +119,8 @@ class SettingsScreen extends ConsumerWidget {
             title: Text('Device-bound encryption'),
             subtitle: Text(
               'Documents can only be decrypted on this device. Uninstalling '
-              'the app or resetting the device deletes them permanently.',
+              'the app or resetting the device deletes them permanently, '
+              'unless you keep an encrypted backup.',
             ),
           ),
         ],

@@ -1,5 +1,11 @@
 import 'db/app_database.dart';
 
+/// Keys of values in the settings table that other features share.
+abstract final class SettingKeys {
+  /// Saved signature (data/annotations.dart Signature JSON).
+  static const signature = 'signature.v1';
+}
+
 /// Preferences stored in the encrypted index database.
 class SettingsRepository {
   SettingsRepository(this._db);

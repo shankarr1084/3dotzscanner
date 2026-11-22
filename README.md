@@ -34,6 +34,7 @@ lib/
 │   │   ├── db_key.dart                    # HKDF: KEK -> SQLCipher key
 │   │   ├── secure_window.dart             # FLAG_SECURE / iOS cover channel
 │   │   └── lifecycle_guard.dart           # drop keys on background, purge on resume
+│   ├── files/file_picker.dart     # native single-file picker (no storage permission)
 │   ├── ui/                        # EncryptedImage, formatting helpers
 │   └── util/ids.dart              # random 128-bit ids
 ├── data/
@@ -49,6 +50,8 @@ lib/
     ├── lock/                      # app lock (local_auth) + lock screen
     ├── settings/                  # settings screen
     ├── share/share_service.dart   # Decrypt -> share sheet -> cleanup
+    ├── backup/                    # .3dzbak format (Argon2id + AES-256-GCM), export/restore
+    ├── wipe/                      # Erase all data (crypto-shredding, crash-safe)
     ├── pdf/                       # PDF builder, export sheet, AES-256, annotation flattening
     └── ocr/                       # OCR engine (native channel), background indexer, text sheet
 test/                              # mirrors lib/; helpers/memory_key_store.dart

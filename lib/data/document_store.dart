@@ -389,6 +389,122 @@ class DocumentStore {
     ];
   }
 
+  // ---- backup / restore ------------------------------------------------------
+
+  /// Everything needed to rebuild the index elsewhere, as JSON-able maps.
+  /// Blob ids refer to the blobs that BackupService writes alongside.
+  Future<List<Map<String, Object?>>> backupManifest() async {
+    final docs = await _db.select(_db.documents).get();
+    final out = <Map<String, Object?>>[];
+    for (final d in docs) {
+      final pages = await _pagesOf(d.id);
+      final tags = await (_db.select(
+        _db.tags,
+      )..where((t) => t.documentId.equals(d.id))).get();
+      out.add({
+        'id': d.id,
+        'title': d.title,
+        'createdAt': d.createdAt.millisecondsSinceEpoch,
+        'updatedAt': d.updatedAt.millisecondsSinceEpoch,
+        'tags': [for (final t in tags) t.tag],
+        'pages': [
+          for (final p in pages)
+            {
+              'id': p.id,
+              'position': p.position,
+              'thumbnailId': p.thumbnailId,
+              'ocrStatus': p.ocrStatus,
+              'ocrLines': p.ocrLines,
+              'annotations': p.annotations,
+              'text': await readPageText(p.id),
+            },
+        ],
+      });
+    }
+    return out;
+  }
+
+  Future<Set<String>> documentIds() async => {
+    for (final d in await _db.select(_db.documents).get()) d.id,
+  };
+
+  /// Inserts documents from a backup manifest. [blobIds] maps backup blob
+  /// ids to the ids the blobs got when re-encrypted on this device; pages
+  /// whose image is missing are skipped. Documents that already exist are
+  /// skipped. Returns the number of documents added.
+  Future<int> restoreDocuments(
+    List<Map<String, Object?>> docs,
+    Map<String, String> blobIds,
+  ) => _db.transaction(() async {
+    final existing = await documentIds();
+    var added = 0;
+    for (final d in docs) {
+      final id = d['id']! as String;
+      if (!isValidId(id) || existing.contains(id)) continue;
+      final pages =
+          [
+            for (final p
+                in (d['pages']! as List<Object?>).cast<Map<String, Object?>>())
+              if (blobIds[p['id']] != null) p,
+          ]..sort(
+            (a, b) => (a['position']! as int).compareTo(b['position']! as int),
+          );
+      if (pages.isEmpty) continue;
+      await _db
+          .into(_db.documents)
+          .insert(
+            DocumentsCompanion.insert(
+              id: id,
+              title: cleanTitle(d['title']! as String),
+              createdAt: DateTime.fromMillisecondsSinceEpoch(
+                d['createdAt']! as int,
+              ),
+              updatedAt: DateTime.fromMillisecondsSinceEpoch(
+                d['updatedAt']! as int,
+              ),
+            ),
+          );
+      for (final t in (d['tags']! as List<Object?>).cast<String>()) {
+        final tag = cleanTag(t);
+        if (tag == null) continue;
+        await _db
+            .into(_db.tags)
+            .insertOnConflictUpdate(
+              TagsCompanion.insert(documentId: id, tag: tag),
+            );
+      }
+      for (final (i, p) in pages.indexed) {
+        final pageId = blobIds[p['id']]!;
+        final status = (p['ocrStatus'] as int? ?? 0).clamp(0, 2);
+        final text = p['text'] as String?;
+        await _db
+            .into(_db.pages)
+            .insert(
+              PagesCompanion.insert(
+                id: pageId,
+                documentId: id,
+                position: i,
+                thumbnailId: Value(blobIds[p['thumbnailId']]),
+                // Re-run OCR if the text didn't make it into the backup.
+                ocrStatus: Value(
+                  status == OcrStatus.done.index && text == null ? 0 : status,
+                ),
+                ocrLines: Value(p['ocrLines'] as String?),
+                annotations: Value(p['annotations'] as String?),
+              ),
+            );
+        if (text != null && status == OcrStatus.done.index) {
+          await _db.customStatement(
+            'INSERT INTO page_text (body, page_id, document_id) VALUES (?, ?, ?)',
+            [text, pageId, id],
+          );
+        }
+      }
+      added++;
+    }
+    return added;
+  });
+
   // ---- annotations (ink, text, signatures) --------------------------------
 
   /// Replaces the annotations of [pageId]. If [thumbnail] is given (the page

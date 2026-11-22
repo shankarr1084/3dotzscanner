@@ -8,6 +8,8 @@ import Vision
   private var secureWindowChannel: FlutterMethodChannel?
   private var ocrChannel: FlutterMethodChannel?
   private var clipboardChannel: FlutterMethodChannel?
+  private var filesChannel: FlutterMethodChannel?
+  private let filePicker = FilePicker()
 
   override func application(
     _ application: UIApplication,
@@ -86,6 +88,17 @@ import Vision
       result(nil)
     }
     clipboardChannel = clipboard
+
+    // Dart: lib/core/files/file_picker.dart
+    let files = FlutterMethodChannel(name: "com.threedotz.scanner/files", binaryMessenger: messenger)
+    files.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "pickFile", let self = self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.filePicker.pick(result: result)
+    }
+    filesChannel = files
   }
 
   /// Encrypted pages and the index live under Application Support
@@ -100,6 +113,43 @@ import Vision
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? url.setResourceValues(values)
+  }
+}
+
+/// Lets the user choose one file (e.g. a backup) with the system document
+/// picker. asCopy: the app gets a private copy in its tmp folder and no
+/// access to anything else. Returns the copy's path, or nil if cancelled.
+final class FilePicker: NSObject, UIDocumentPickerDelegate {
+  private var pending: FlutterResult?
+
+  func pick(result: @escaping FlutterResult) {
+    guard pending == nil else {
+      result(FlutterError(code: "busy", message: "picker already open", details: nil))
+      return
+    }
+    let scene = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive }
+    guard var top = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+      result(FlutterError(code: "no_ui", message: "no window", details: nil))
+      return
+    }
+    while let presented = top.presentedViewController { top = presented }
+    pending = result
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+    picker.delegate = self
+    picker.allowsMultipleSelection = false
+    top.present(picker, animated: true)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    pending?(urls.first?.path)
+    pending = nil
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    pending?(nil)
+    pending = nil
   }
 }
 

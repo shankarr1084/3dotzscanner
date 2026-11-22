@@ -6,6 +6,7 @@ import '../core/imaging/image_ops.dart';
 import '../data/document_repository.dart';
 import '../data/document_store.dart';
 import '../data/settings_repository.dart';
+import '../features/backup/backup_service.dart';
 import '../features/scan/scan_flow.dart';
 import '../features/share/share_service.dart';
 
@@ -21,6 +22,12 @@ final shareServiceProvider = Provider<ShareService>((ref) => _overridden());
 final cameraCaptureProvider = Provider<PageCapture>((ref) => _overridden());
 final galleryCaptureProvider = Provider<PageCapture>((ref) => _overridden());
 final imageOpsProvider = Provider<ImageOps>((ref) => const ImageOps());
+final backupServiceProvider = Provider<BackupService>((ref) => _overridden());
+
+/// Erases everything (master key first) and restarts with an empty app.
+final eraseAllDataProvider = Provider<Future<void> Function()>(
+  (ref) => _overridden(),
+);
 final settingsRepositoryProvider = Provider<SettingsRepository>(
   (ref) => _overridden(),
 );

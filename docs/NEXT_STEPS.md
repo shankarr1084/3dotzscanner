@@ -17,6 +17,12 @@
 - [ ] Export compliance: the app now offers AES-256 PDF encryption to users, in addition to at-rest encryption. Re-check the App Store export-compliance answer (and `ITSAppUsesNonExemptEncryption`) and the Play Store declaration with this in mind.
 - [ ] Large documents: PDFs are built in memory; check a 50-page scan on a low-end Android phone.
 
+## Backup & erase follow-ups
+- [ ] Test on devices: back up on one phone, restore on another (iOS ↔ Android too); save the file to Files / Drive / a computer and back.
+- [ ] Time Argon2id (19 MiB, 2 passes, pure Dart) on a low-end Android phone; if it takes more than ~15 s, consider fewer passes with more memory.
+- [ ] Test "Erase all data" on devices, including killing the app mid-erase (it must finish at next launch).
+- [ ] Optional: register the `.3dzbak` file type so tapping a backup in Files opens the app.
+
 ## Annotate & sign follow-ups
 - [ ] Try signing on real phones (finger and stylus); check signature size/thickness looks right when printed.
 - [ ] Legal note for the store listing/help: this is a drawn signature image, not a certified digital signature (no PKI / PAdES).
@@ -53,5 +59,5 @@
 
 ## Legal / product
 - [ ] Publish a privacy policy URL (required by both stores).
-- [ ] Decide the key-loss UX: data is device-bound. Add the encrypted export (ROADMAP) or an explicit warning.
+- [x] Decide the key-loss UX: data is device-bound. Encrypted backup (Settings → Create encrypted backup) and an explicit warning in Settings are in place; the key-unavailable screen explains recovery from a backup.
 - [ ] Penetration test before launch (MASVS L2 for storage and crypto).

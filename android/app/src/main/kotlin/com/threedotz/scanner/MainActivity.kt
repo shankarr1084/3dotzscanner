@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
@@ -11,12 +12,16 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.view.WindowManager
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
 
 // FlutterFragmentActivity: local_auth's BiometricPrompt needs a FragmentActivity.
 class MainActivity : FlutterFragmentActivity() {
@@ -24,6 +29,21 @@ class MainActivity : FlutterFragmentActivity() {
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var clearClipboard: Runnable? = null
+    private val io = Executors.newSingleThreadExecutor()
+    private var pendingPick: MethodChannel.Result? = null
+
+    // System "open document" picker (Storage Access Framework): access to the
+    // one chosen file only, no storage permission. Registered at construction
+    // time, as the Activity Result API requires.
+    private val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val result = pendingPick ?: return@registerForActivityResult
+        pendingPick = null
+        if (uri == null) {
+            result.success(null)
+        } else {
+            copyToCache(uri, result)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Secure before the first frame, so no screenshot, screen recording or
@@ -33,6 +53,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        io.shutdown()
         recognizer.close()
         super.onDestroy()
     }
@@ -91,6 +112,20 @@ class MainActivity : FlutterFragmentActivity() {
                 }
         }
 
+        // Dart: lib/core/files/file_picker.dart
+        MethodChannel(messenger, FILES_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method != "pickFile") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            if (pendingPick != null) {
+                result.error("busy", "picker already open", null)
+                return@setMethodCallHandler
+            }
+            pendingPick = result
+            openDocument.launch(arrayOf("*/*"))
+        }
+
         // Dart: lib/core/security/sensitive_clipboard.dart
         MethodChannel(messenger, CLIPBOARD_CHANNEL).setMethodCallHandler { call, result ->
             if (call.method != "copySensitive") {
@@ -101,6 +136,23 @@ class MainActivity : FlutterFragmentActivity() {
             val seconds = call.argument<Int>("clearAfterSeconds") ?: 60
             copySensitive(text, seconds)
             result.success(null)
+        }
+    }
+
+    /** Copies the picked document into the app's cache (off the main thread). */
+    private fun copyToCache(uri: Uri, result: MethodChannel.Result) {
+        io.execute {
+            try {
+                val dir = File(cacheDir, "picked").apply { mkdirs() }
+                val target = File(dir, UUID.randomUUID().toString())
+                contentResolver.openInputStream(uri).use { input ->
+                    requireNotNull(input) { "cannot open" }
+                    target.outputStream().use { input.copyTo(it) }
+                }
+                mainHandler.post { result.success(target.absolutePath) }
+            } catch (e: Exception) {
+                mainHandler.post { result.error("pick_failed", e.javaClass.simpleName, null) }
+            }
         }
     }
 
@@ -139,5 +191,6 @@ class MainActivity : FlutterFragmentActivity() {
         const val SECURE_CHANNEL = "com.threedotz.scanner/secure_window"
         const val OCR_CHANNEL = "com.threedotz.scanner/ocr"
         const val CLIPBOARD_CHANNEL = "com.threedotz.scanner/clipboard"
+        const val FILES_CHANNEL = "com.threedotz.scanner/files"
     }
 }

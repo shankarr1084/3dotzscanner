@@ -3,9 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../data/annotations.dart';
+import '../../data/settings_repository.dart';
 import 'annotation_painter.dart';
-
-const _savedSignatureKey = 'signature.v1';
 
 /// The saved signature (in the encrypted database), or null.
 final savedSignatureProvider = FutureProvider.autoDispose<Signature?>((
@@ -13,7 +12,7 @@ final savedSignatureProvider = FutureProvider.autoDispose<Signature?>((
 ) async {
   final json = await ref
       .watch(settingsRepositoryProvider)
-      .read(_savedSignatureKey);
+      .read(SettingKeys.signature);
   if (json == null) return null;
   try {
     return Signature.fromJson(json);
@@ -33,7 +32,7 @@ Future<Signature?> pickSignature(BuildContext context) =>
     );
 
 Future<void> deleteSavedSignature(WidgetRef ref) async {
-  await ref.read(settingsRepositoryProvider).delete(_savedSignatureKey);
+  await ref.read(settingsRepositoryProvider).delete(SettingKeys.signature);
   ref.invalidate(savedSignatureProvider);
 }
 
@@ -55,7 +54,7 @@ class _SignatureSheetState extends ConsumerState<_SignatureSheet> {
     if (_save) {
       await ref
           .read(settingsRepositoryProvider)
-          .write(_savedSignatureKey, sig.toJson());
+          .write(SettingKeys.signature, sig.toJson());
       ref.invalidate(savedSignatureProvider);
     }
     if (mounted) Navigator.pop(context, sig);

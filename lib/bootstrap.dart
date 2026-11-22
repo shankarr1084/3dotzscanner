@@ -21,20 +21,28 @@ import 'data/db/open_database.dart';
 import 'data/document_repository.dart';
 import 'data/document_store.dart';
 import 'data/settings_repository.dart';
+import 'features/backup/backup_service.dart';
 import 'features/lock/app_lock.dart';
 import 'features/lock/authenticator.dart';
 import 'features/ocr/ocr_engine.dart';
 import 'features/ocr/ocr_indexer.dart';
 import 'features/scan/cunning_page_capture.dart';
 import 'features/share/share_service.dart';
+import 'features/wipe/panic_wipe.dart';
+import 'features/wipe/wipe_screens.dart';
 
-/// Composition root: builds the services and hands them to Riverpod.
+/// One-time platform setup, then the first session.
 Future<void> bootstrap(Flavor flavor) async {
   WidgetsFlutterBinding.ensureInitialized();
   AppConfig.init(flavor);
   await const SecureWindow().enable();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await _startSession();
+}
 
+/// Composition root: builds the services and hands them to Riverpod. Runs
+/// again after "Erase all data", with fresh keys and an empty database.
+Future<void> _startSession() async {
   final support = await getApplicationSupportDirectory();
   final cache = await getTemporaryDirectory();
   final docsDir = Directory('${support.path}/documents');
@@ -52,12 +60,33 @@ Future<void> bootstrap(Flavor flavor) async {
     encryption: AesGcmEncryptionService(SoftwareKeyWrapper(keyStore)),
   );
 
+  PanicWipe wiper({Future<void> Function()? closeSession}) => PanicWipe(
+    keyStore: keyStore,
+    marker: const SecureMarkerStore(),
+    dataDirs: [support, cache],
+    closeSession: closeSession,
+  );
+  Future<void> afterWipe() async {
+    PaintingBinding.instance.imageCache.clear();
+    runApp(const WipedApp(onStartAgain: _startSession));
+  }
+
+  // An "Erase all data" that was interrupted (app killed) finishes first.
+  await wiper().finishPending();
+
   final Uint8List dbKey;
   try {
     dbKey = await DbKeyDerivation(keyStore).deriveKey();
   } on KeyUnavailableException {
     SafeLogger.event('startup_key_unavailable');
-    runApp(const _StartupErrorApp());
+    runApp(
+      KeyUnavailableApp(
+        onErase: () async {
+          await wiper().wipe();
+          await afterWipe();
+        },
+      ),
+    );
     return;
   }
   final db = openEncryptedDatabase(dbFile, dbKey);
@@ -76,7 +105,8 @@ Future<void> bootstrap(Flavor flavor) async {
 
   // Recognises text for new pages (and pages from before OCR existed) in
   // the background, on the device.
-  OcrIndexer(store: store, engine: const PlatformOcrEngine()).start();
+  final indexer = OcrIndexer(store: store, engine: const PlatformOcrEngine())
+    ..start();
 
   final settings = SettingsRepository(db);
   final lock = await AppLockController.load(
@@ -84,7 +114,7 @@ Future<void> bootstrap(Flavor flavor) async {
     settings: settings,
   );
 
-  LifecycleGuard()
+  final guard = LifecycleGuard()
     ..onBackground(keyStore.clearMemory)
     ..onBackground(lock.onBackground)
     // Decoded page images stay in Flutter's image cache otherwise.
@@ -92,6 +122,16 @@ Future<void> bootstrap(Flavor flavor) async {
     ..onResume(lock.onResume)
     ..onResume(() => unawaited(share.onAppResumed()))
     ..attach();
+
+  final eraseAll = wiper(
+    closeSession: () async {
+      guard.detach();
+      await indexer.stop();
+      share.dispose();
+      lock.dispose();
+      await db.close();
+    },
+  );
 
   runApp(
     ProviderScope(
@@ -102,35 +142,18 @@ Future<void> bootstrap(Flavor flavor) async {
         documentStoreProvider.overrideWithValue(store),
         shareServiceProvider.overrideWithValue(share),
         settingsRepositoryProvider.overrideWithValue(settings),
+        backupServiceProvider.overrideWithValue(
+          BackupService(store: store, blobs: documents, settings: settings),
+        ),
+        eraseAllDataProvider.overrideWithValue(() async {
+          await eraseAll.wipe();
+          await afterWipe();
+        }),
         cameraCaptureProvider.overrideWithValue(CunningPageCapture.camera()),
         galleryCaptureProvider.overrideWithValue(CunningPageCapture.gallery()),
         appLockProvider.overrideWithValue(lock),
       ],
       child: const ScannerApp(),
-    ),
-  );
-}
-
-/// Shown when the master key exists but can't be read (e.g. the device was
-/// restored from a backup, or the keychain is locked before first unlock).
-class _StartupErrorApp extends StatelessWidget {
-  const _StartupErrorApp();
-
-  @override
-  Widget build(BuildContext context) => const MaterialApp(
-    home: Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(
-            child: Text(
-              'Your encryption key is not available. If you just restarted '
-              'the device, unlock it and reopen the app.',
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ),
-      ),
     ),
   );
 }

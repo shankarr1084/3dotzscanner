@@ -44,8 +44,8 @@ Not done yet / limits:
 | **True redaction** | Remove the pixels/text under a black box, not just draw over it. Essential for sharing IDs. |
 | **Share watermark** ("Shared with X, date") | Limits misuse of ID or KYC copies. |
 | **ID-card mode** | Front and back on one A4 page. |
-| **Encrypted export/backup** | Password-protected archive (Argon2id + AES-GCM). Fixes the device-bound data-loss risk without any cloud. |
-| **Panic wipe** | Deletes the KEK; every document is crypto-shredded instantly. |
+| **Encrypted export/backup** ✅ | Password-protected archive (Argon2id + AES-GCM). Fixes the device-bound data-loss risk without any cloud. Implemented: `.3dzbak` v1 (`features/backup/backup_format.dart`), restore skips documents already present. |
+| **Panic wipe** ✅ | Deletes the KEK; every document is crypto-shredded instantly. Implemented: Settings → Erase all data (hold to confirm), crash-safe via a wipe marker; also offered when the key is unavailable at startup. |
 | **Local share history** | A local, encrypted list of share events, so the user can see what they shared and when. |
 | **On-device AI (optional)** | Auto-titles and summaries using Apple Foundation Models (iOS 26+) and Gemini Nano / ML Kit GenAI (supported Android devices). Never cloud. |
 | **Auto document-type detection** | Receipt, ID, invoice → auto-tag and suggested filter (on-device classifier). |
