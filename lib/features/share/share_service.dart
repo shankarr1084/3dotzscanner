@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:share_plus/share_plus.dart';
 
@@ -52,13 +53,32 @@ class ShareService {
     String id, {
     required String fileName,
     String mimeType = 'application/pdf',
-  }) async {
+  }) =>
+      _shareVia(fileName, mimeType, (plain) => _repo.decryptToFile(id, plain));
+
+  /// Shares in-memory [bytes] (e.g. a freshly built PDF) as [fileName], with
+  /// the same temp-file cleanup as [share].
+  Future<void> shareBytes(
+    Uint8List bytes, {
+    required String fileName,
+    String mimeType = 'application/pdf',
+  }) => _shareVia(
+    fileName,
+    mimeType,
+    (plain) => plain.writeAsBytes(bytes, flush: true),
+  );
+
+  Future<void> _shareVia(
+    String fileName,
+    String mimeType,
+    Future<void> Function(File plain) write,
+  ) async {
     final dir = Directory('${_tempDir.path}/${_randomName()}');
     await dir.create(recursive: true);
     final plain = File('${dir.path}/${sanitizeFileName(fileName)}');
     _inFlight++;
     try {
-      await _repo.decryptToFile(id, plain);
+      await write(plain);
       await _sharer(plain, mimeType);
     } finally {
       _inFlight--;

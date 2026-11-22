@@ -5,6 +5,7 @@ import '../core/util/ids.dart';
 import '../features/documents/document_detail_screen.dart';
 import '../features/documents/documents_screen.dart';
 import '../features/documents/page_viewer_screen.dart';
+import '../features/documents/reorder_pages_screen.dart';
 import '../features/editor/page_editor_screen.dart';
 import '../features/settings/settings_screen.dart';
 
@@ -22,6 +23,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) =>
                 DocumentDetailScreen(documentId: state.pathParameters['id']!),
             routes: [
+              GoRoute(
+                path: 'reorder',
+                builder: (context, state) =>
+                    ReorderPagesScreen(documentId: state.pathParameters['id']!),
+              ),
               GoRoute(
                 path: 'page/:index',
                 builder: (context, state) => PageViewerScreen(

@@ -10,8 +10,17 @@
 - App lock (`local_auth`) with an auto-lock timeout; FLAG_SECURE already on.
 
 ## Iteration 3: PDF engine
-- Build PDFs from pages, plus merge, split, reorder, compress (JPEG quality / DPI presets), watermark, password protect (AES-256), annotate and sign.
-- Strip EXIF/GPS data from images and Author/Producer metadata from PDFs on export.
+Implemented (not yet tested on a device):
+- Build PDFs from pages: A4 / Letter / fit-to-image, quality presets (High ≈300 dpi, Balanced ≈212 dpi, Small ≈150 dpi), landscape pages for landscape scans.
+- Reorder pages, merge documents, split (move selected pages to a new document), delete selected pages.
+- Text watermark across every page (Latin-1 only until a font is embedded).
+- Password protection: AES-256, PDF Standard Security Handler V5/R6 (`pdf_aes256_encryption.dart`, on `package:pdf`'s encryption hook + `pointycastle`). Verified to open with the right password and refuse wrong/empty ones in pypdf and Apple PDFKit. Passwords are printable ASCII (no SASLprep in Dart).
+- Exported PDFs carry no Info dictionary or XMP metadata, a random document ID, and re-encoded page images (no EXIF).
+
+Not done yet:
+- Annotate and sign (draw on a page, signature stamp).
+- Compress existing documents in place (export presets only affect the shared PDF).
+- Non-Latin watermark text (needs an embedded font).
 
 ## Iteration 4: OCR and search
 - On-device OCR per page; text stored encrypted in the SQLCipher FTS5 index for full-text search.

@@ -12,6 +12,11 @@
 - [ ] SQLCipher (via `package:sqlite3` hooks, `source: sqlcipher`) links OpenSSL on Android: add the SQLCipher and OpenSSL licences to the app's licence notices, and confirm `libsqlcipher`/OpenSSL are 16 KB-aligned in the Play bundle explorer.
 - [ ] Decide whether the app lock should default to on (current) and which timeout (current: 30 s).
 
+## Iteration 3 follow-ups
+- [ ] Test PDF sharing on devices: open exported PDFs (plain, watermarked, password-protected) in Files/Preview, Google Drive, Acrobat, and a bank/email upload form.
+- [ ] Export compliance: the app now offers AES-256 PDF encryption to users, in addition to at-rest encryption. Re-check the App Store export-compliance answer (and `ITSAppUsesNonExemptEncryption`) and the Play Store declaration with this in mind.
+- [ ] Large documents: PDFs are built in memory; check a 50-page scan on a low-end Android phone.
+
 ## Apple
 - [ ] Apple Developer Program enrolment; register the App ID.
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.

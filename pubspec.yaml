@@ -27,6 +27,8 @@ dependencies:
   local_auth: ^3.0.2
   image: ^4.13.1
   dynamic_color: ^2.1.0
+  pdf: ^3.13.1
+  pointycastle: ^4.0.0
 
 dev_dependencies:
   flutter_test:

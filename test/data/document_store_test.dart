@@ -137,4 +137,62 @@ void main() {
     expect(await blobs.listIds(), isNot(contains(orphan)));
     expect((await store.watch(id).first)!.pages, hasLength(1));
   });
+
+  test('reorderPages sets the new order and rejects other page sets', () async {
+    final pages = await savePages(3);
+    final id = await store.create(pages);
+    await store.reorderPages(id, [pages[2], pages[0], pages[1]]);
+    final doc = (await store.watch(id).first)!;
+    expect(doc.pages.map((p) => p.id), [pages[2], pages[0], pages[1]]);
+    expect(doc.pages.map((p) => p.position), [0, 1, 2]);
+
+    expect(
+      () => store.reorderPages(id, [pages[0], pages[1]]),
+      throwsArgumentError,
+    );
+  });
+
+  test('merge appends the source pages and removes the source', () async {
+    final a = await savePages(2);
+    final b = await savePages(2);
+    final target = await store.create(a, title: 'A');
+    final source = await store.create(b, title: 'B');
+    await store.setTags(source, ['gone']);
+
+    await store.merge(targetId: target, sourceId: source);
+
+    final doc = (await store.watch(target).first)!;
+    expect(doc.pages.map((p) => p.id), [...a, ...b]);
+    expect(doc.pages.map((p) => p.position), [0, 1, 2, 3]);
+    expect(await store.watch(source).first, isNull);
+    expect((await store.watchAll().first).single.id, target);
+    // Blobs are moved, not deleted.
+    expect(await store.sweepOrphans(), 0);
+    expect(
+      () => store.merge(targetId: target, sourceId: target),
+      throwsArgumentError,
+    );
+  });
+
+  test('extractPages moves pages to a new document in order', () async {
+    final pages = await savePages(4);
+    final id = await store.create(pages, title: 'Bundle');
+    final newId = await store.extractPages(id, [pages[3], pages[1]]);
+
+    final original = (await store.watch(id).first)!;
+    final extracted = (await store.watch(newId).first)!;
+    expect(original.pages.map((p) => p.id), [pages[0], pages[2]]);
+    expect(original.pages.map((p) => p.position), [0, 1]);
+    expect(extracted.title, 'Bundle (part)');
+    expect(extracted.pages.map((p) => p.id), [pages[1], pages[3]]);
+    expect(extracted.pages.map((p) => p.position), [0, 1]);
+  });
+
+  test('extracting every page removes the original document', () async {
+    final pages = await savePages(2);
+    final id = await store.create(pages);
+    final newId = await store.extractPages(id, pages, title: 'All');
+    expect(await store.watch(id).first, isNull);
+    expect((await store.watch(newId).first)!.pages, hasLength(2));
+  });
 }

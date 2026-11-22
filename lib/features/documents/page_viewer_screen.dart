@@ -67,8 +67,8 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
         title: Text('${index + 1} / ${doc.pages.length}'),
         actions: [
           IconButton(
-            tooltip: 'Share page',
-            icon: const Icon(Icons.ios_share),
+            tooltip: 'Share page as image',
+            icon: const Icon(Icons.image_outlined),
             onPressed: () => sharePage(context, ref, doc: doc, page: page),
           ),
           IconButton(

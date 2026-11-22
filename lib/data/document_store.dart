@@ -270,6 +270,94 @@ class DocumentStore {
     if (removedDocument) SafeLogger.event('document_removed_last_page');
   }
 
+  /// Sets the page order of document [id]. [orderedPageIds] must contain
+  /// exactly the document's pages.
+  Future<void> reorderPages(String id, List<String> orderedPageIds) =>
+      _db.transaction(() async {
+        final current = await _pagesOf(id);
+        if (current.length != orderedPageIds.length ||
+            !current.map((p) => p.id).toSet().containsAll(orderedPageIds)) {
+          throw ArgumentError.value(orderedPageIds, 'orderedPageIds');
+        }
+        await _setPositions(orderedPageIds);
+        await _touch(id);
+      });
+
+  /// Appends every page of [sourceId] to [targetId] and removes the source
+  /// document (its tags are dropped). Page blobs are moved, not copied.
+  Future<void> merge({required String targetId, required String sourceId}) {
+    if (targetId == sourceId) throw ArgumentError.value(sourceId, 'sourceId');
+    return _db.transaction(() async {
+      final target = await _pagesOf(targetId);
+      final source = await _pagesOf(sourceId);
+      final ordered = [...target.map((p) => p.id), ...source.map((p) => p.id)];
+      for (final p in source) {
+        await (_db.update(_db.pages)..where((r) => r.id.equals(p.id))).write(
+          PagesCompanion(documentId: Value(targetId)),
+        );
+      }
+      await (_db.delete(
+        _db.documents,
+      )..where((d) => d.id.equals(sourceId))).go();
+      await _setPositions(ordered);
+      await _touch(targetId);
+    });
+  }
+
+  /// Moves [pageIds] (kept in their current order) out of document [id] into
+  /// a new document and returns its id. If no pages remain, the original
+  /// document is removed.
+  Future<String> extractPages(
+    String id,
+    List<String> pageIds, {
+    String? title,
+  }) async {
+    if (pageIds.isEmpty) throw ArgumentError.value(pageIds, 'pageIds');
+    final newDocId = newId();
+    final now = _now();
+    await _db.transaction(() async {
+      final pages = await _pagesOf(id);
+      final selected = pageIds.toSet();
+      if (!pages.map((p) => p.id).toSet().containsAll(selected)) {
+        throw ArgumentError.value(pageIds, 'pageIds');
+      }
+      final source = await (_db.select(
+        _db.documents,
+      )..where((d) => d.id.equals(id))).getSingle();
+      await _db
+          .into(_db.documents)
+          .insert(
+            DocumentsCompanion.insert(
+              id: newDocId,
+              title: cleanTitle(title ?? '${source.title} (part)'),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      final moved = [
+        for (final p in pages)
+          if (selected.contains(p.id)) p.id,
+      ];
+      final kept = [
+        for (final p in pages)
+          if (!selected.contains(p.id)) p.id,
+      ];
+      for (final pageId in moved) {
+        await (_db.update(_db.pages)..where((r) => r.id.equals(pageId))).write(
+          PagesCompanion(documentId: Value(newDocId)),
+        );
+      }
+      await _setPositions(moved);
+      if (kept.isEmpty) {
+        await (_db.delete(_db.documents)..where((d) => d.id.equals(id))).go();
+      } else {
+        await _setPositions(kept);
+        await _touch(id);
+      }
+    });
+    return newDocId;
+  }
+
   /// Deletes blobs that no index row references: pages saved by a scan that
   /// was interrupted before indexing, or blobs whose delete failed. Call only
   /// at startup, when no scan can be in flight.
@@ -344,6 +432,21 @@ class DocumentStore {
               thumbnailId: Value(thumbs[i]),
             ),
           );
+    }
+  }
+
+  Future<List<PageRow>> _pagesOf(String documentId) =>
+      (_db.select(_db.pages)
+            ..where((p) => p.documentId.equals(documentId))
+            ..orderBy([(p) => OrderingTerm.asc(p.position)]))
+          .get();
+
+  /// Positions 0..n-1 in the given order.
+  Future<void> _setPositions(List<String> orderedPageIds) async {
+    for (var i = 0; i < orderedPageIds.length; i++) {
+      await (_db.update(_db.pages)
+            ..where((p) => p.id.equals(orderedPageIds[i])))
+          .write(PagesCompanion(position: Value(i)));
     }
   }
 

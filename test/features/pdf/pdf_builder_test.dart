@@ -1,0 +1,135 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:scanner/features/pdf/pdf_builder.dart';
+
+Uint8List jpeg(int w, int h, {bool withExif = false}) {
+  final image = img.Image(width: w, height: h);
+  for (final p in image) {
+    p.setRgb(200, 200, 200);
+  }
+  if (withExif) image.exif.imageIfd['Model'] = img.IfdValueAscii('SpyPhone');
+  return img.encodeJpg(image);
+}
+
+/// Writes the PDF where an external checker (pypdf) can inspect it when
+/// PDF_CHECK_DIR is set; otherwise does nothing.
+void dump(String name, Uint8List pdf) {
+  final dir = Platform.environment['PDF_CHECK_DIR'];
+  if (dir != null) File('$dir/$name.pdf').writeAsBytesSync(pdf);
+}
+
+/// (width, height) of every page, in document order.
+List<(double, double)> mediaBoxes(String pdf) => [
+  for (final m in RegExp(
+    r'/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]',
+  ).allMatches(pdf))
+    (double.parse(m[1]!), double.parse(m[2]!)),
+];
+
+void main() {
+  test('one PDF page per scan, landscape scans get landscape pages', () async {
+    final pdf = await PdfBuilder.buildSync([
+      jpeg(600, 800),
+      jpeg(800, 600),
+    ], const PdfExportOptions());
+    dump('two_pages', pdf);
+    expect(String.fromCharCodes(pdf.take(5)), '%PDF-');
+    final text = String.fromCharCodes(
+      (await PdfBuilder.buildSync(
+        [jpeg(600, 800), jpeg(800, 600)],
+        const PdfExportOptions(),
+        compress: false,
+      )),
+    );
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(text), hasLength(2));
+    // A4 portrait then landscape (595.28 x 841.89 pt).
+    final boxes = mediaBoxes(text);
+    expect(boxes[0].$1, closeTo(595.28, 0.01));
+    expect(boxes[0].$2, closeTo(841.89, 0.01));
+    expect(boxes[1].$1, closeTo(841.89, 0.01));
+    expect(boxes[1].$2, closeTo(595.28, 0.01));
+  });
+
+  test('no document metadata and no EXIF in the output', () async {
+    final pdf = await PdfBuilder.buildSync(
+      [jpeg(400, 400, withExif: true)],
+      const PdfExportOptions(),
+      compress: false,
+    );
+    dump('metadata', pdf);
+    final text = String.fromCharCodes(pdf);
+    for (final key in [
+      '/Info',
+      '/Producer',
+      '/Creator',
+      '/Author',
+      '/CreationDate',
+      '/Metadata',
+    ]) {
+      expect(text, isNot(contains(key)), reason: key);
+    }
+    expect(text, isNot(contains('SpyPhone')));
+    expect(text, isNot(contains('Exif')));
+  });
+
+  test('smaller presets produce smaller files', () async {
+    final big = jpeg(3000, 4000);
+    final high = await PdfBuilder.buildSync([
+      big,
+    ], const PdfExportOptions(quality: PdfQuality.high));
+    final small = await PdfBuilder.buildSync([
+      big,
+    ], const PdfExportOptions(quality: PdfQuality.small));
+    expect(small.length, lessThan(high.length));
+  });
+
+  test('fit page size matches the image aspect ratio', () async {
+    final text = String.fromCharCodes(
+      await PdfBuilder.buildSync(
+        [jpeg(500, 1000)],
+        const PdfExportOptions(pageSize: PdfPageSize.fit),
+        compress: false,
+      ),
+    );
+    final (w, h) = mediaBoxes(text).single;
+    expect(h / w, closeTo(2, 0.01));
+  });
+
+  test('undecodable page is rejected', () {
+    expect(
+      PdfBuilder.buildSync([
+        Uint8List.fromList([1, 2, 3]),
+      ], const PdfExportOptions()),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
+  test('watermark text is drawn on every page', () async {
+    final pdf = await PdfBuilder.buildSync(
+      [jpeg(400, 600), jpeg(600, 400)],
+      const PdfExportOptions(watermark: 'For bank use only'),
+      compress: false,
+    );
+    dump('watermark', pdf);
+    final text = String.fromCharCodes(pdf);
+    expect(text, contains('/Helvetica-Bold'));
+    // Each word is drawn once per page (the library emits one TJ per word).
+    for (final word in ['For', 'bank', 'use', 'only']) {
+      expect('($word)'.allMatches(text), hasLength(2), reason: word);
+    }
+  });
+
+  test('watermark outside Latin-1 is rejected', () {
+    expect(PdfExportOptions.isSupportedWatermark('Copy – 22 Nov'), isFalse);
+    expect(PdfExportOptions.isSupportedWatermark('Copie réservée'), isTrue);
+    expect(
+      PdfBuilder.buildSync([
+        jpeg(10, 10),
+      ], const PdfExportOptions(watermark: 'நகல்')),
+      throwsArgumentError,
+    );
+  });
+}

@@ -1,0 +1,239 @@
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/providers.dart';
+import '../../core/logging/safe_logger.dart';
+import '../../core/ui/formatting.dart';
+import '../../data/document_store.dart';
+import '../lock/app_lock.dart';
+import 'pdf_aes256_encryption.dart';
+import 'pdf_builder.dart';
+
+final pdfBuilderProvider = Provider<PdfBuilder>((ref) => const PdfBuilder());
+
+/// Options sheet -> build PDF in memory -> share sheet. The plaintext PDF only
+/// touches disk as ShareService's short-lived temp file.
+Future<void> showPdfExportSheet(BuildContext context, DocumentDetail doc) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _PdfExportSheet(doc: doc),
+    );
+
+class _PdfExportSheet extends ConsumerStatefulWidget {
+  const _PdfExportSheet({required this.doc});
+  final DocumentDetail doc;
+
+  @override
+  ConsumerState<_PdfExportSheet> createState() => _PdfExportSheetState();
+}
+
+class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
+  PdfExportOptions _options = const PdfExportOptions();
+  String? _status; // non-null while working
+  final _watermark = TextEditingController();
+  final _password = TextEditingController();
+  bool _protect = false;
+  bool _showPassword = false;
+
+  @override
+  void dispose() {
+    _watermark.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  String? get _passwordError {
+    if (!_protect) return null;
+    final p = _password.text;
+    if (p.isEmpty) return null; // shown via the disabled button instead
+    if (p.length < PdfAes256Encryption.minPasswordLength) {
+      return 'At least ${PdfAes256Encryption.minPasswordLength} characters';
+    }
+    if (!PdfAes256Encryption.isValidPassword(p)) {
+      return 'Use English letters, digits and symbols only';
+    }
+    return null;
+  }
+
+  bool get _passwordReady =>
+      !_protect || PdfAes256Encryption.isValidPassword(_password.text);
+
+  String? get _watermarkError {
+    final text = _watermark.text.trim();
+    if (text.isEmpty || PdfExportOptions.isSupportedWatermark(text)) {
+      return null;
+    }
+    return text.length > PdfExportOptions.maxWatermarkLength
+        ? 'Too long'
+        : 'Only Latin letters, digits and punctuation are supported';
+  }
+
+  Future<void> _share() async {
+    final doc = widget.doc;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      setState(() => _status = 'Decrypting pages…');
+      final store = ref.read(documentStoreProvider);
+      final pages = <Uint8List>[
+        for (final p in doc.pages) await store.readPage(p.id),
+      ];
+      if (!mounted) return;
+      setState(() => _status = 'Building PDF…');
+      final mark = _watermark.text.trim();
+      final pdf = await ref
+          .read(pdfBuilderProvider)
+          .build(
+            pages,
+            _options.copyWith(
+              watermark: () => mark.isEmpty ? null : mark,
+              password: () => _protect ? _password.text : null,
+            ),
+          );
+      for (final p in pages) {
+        p.fillRange(0, p.length, 0);
+      }
+      if (!mounted) return;
+      setState(() => _status = 'Opening share sheet…');
+      await ref
+          .read(appLockProvider)
+          .whileSuspended(
+            () => ref
+                .read(shareServiceProvider)
+                .shareBytes(pdf, fileName: '${doc.title}.pdf'),
+          );
+      pdf.fillRange(0, pdf.length, 0);
+      navigator.pop();
+    } on Exception catch (e) {
+      SafeLogger.event('pdf_export_failed', errorType: e);
+      if (mounted) setState(() => _status = null);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not create the PDF.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final busy = _status != null;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Share as PDF', style: theme.textTheme.titleLarge),
+            Text(
+              '${widget.doc.title} · ${pagesLabel(widget.doc.pages.length)}',
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 20),
+            Text('Page size', style: theme.textTheme.labelLarge),
+            const SizedBox(height: 8),
+            SegmentedButton<PdfPageSize>(
+              segments: [
+                for (final s in PdfPageSize.values)
+                  ButtonSegment(value: s, label: Text(s.label)),
+              ],
+              selected: {_options.pageSize},
+              onSelectionChanged: busy
+                  ? null
+                  : (s) => setState(
+                      () => _options = _options.copyWith(pageSize: s.single),
+                    ),
+            ),
+            const SizedBox(height: 20),
+            Text('Quality', style: theme.textTheme.labelLarge),
+            RadioGroup<PdfQuality>(
+              groupValue: _options.quality,
+              onChanged: (q) {
+                if (q != null && !busy) {
+                  setState(() => _options = _options.copyWith(quality: q));
+                }
+              },
+              child: Column(
+                children: [
+                  for (final q in PdfQuality.values)
+                    RadioListTile<PdfQuality>(
+                      value: q,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(q.label),
+                      subtitle: Text(q.description),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _watermark,
+              enabled: !busy,
+              maxLength: PdfExportOptions.maxWatermarkLength,
+              decoration: InputDecoration(
+                labelText: 'Watermark (optional)',
+                hintText: 'e.g. Copy for bank use only',
+                helperText: 'Stamped across every page',
+                errorText: _watermarkError,
+                prefixIcon: const Icon(Icons.water_drop_outlined),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.password),
+              title: const Text('Password protect'),
+              subtitle: const Text('AES-256; needed to open the PDF'),
+              value: _protect,
+              onChanged: busy ? null : (v) => setState(() => _protect = v),
+            ),
+            if (_protect)
+              TextField(
+                controller: _password,
+                enabled: !busy,
+                obscureText: !_showPassword,
+                autocorrect: false,
+                enableSuggestions: false,
+                maxLength: PdfAes256Encryption.maxPasswordLength,
+                decoration: InputDecoration(
+                  labelText: 'PDF password',
+                  helperText:
+                      'Share it separately. It cannot be recovered if lost.',
+                  errorText: _passwordError,
+                  suffixIcon: IconButton(
+                    tooltip: _showPassword ? 'Hide password' : 'Show password',
+                    icon: Icon(
+                      _showPassword ? Icons.visibility_off : Icons.visibility,
+                    ),
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
+                  ),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: busy || _watermarkError != null || !_passwordReady
+                    ? null
+                    : _share,
+                icon: busy
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.picture_as_pdf_outlined),
+                label: Text(_status ?? 'Share PDF'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

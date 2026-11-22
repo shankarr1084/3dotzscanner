@@ -39,6 +39,7 @@ Future<bool> confirm(
   required String title,
   required String message,
   required String action,
+  bool destructive = true,
 }) async =>
     await showDialog<bool>(
       context: context,
@@ -51,10 +52,12 @@ Future<bool> confirm(
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
+            style: destructive
+                ? FilledButton.styleFrom(
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                    foregroundColor: Theme.of(context).colorScheme.onError,
+                  )
+                : null,
             onPressed: () => Navigator.pop(context, true),
             child: Text(action),
           ),
