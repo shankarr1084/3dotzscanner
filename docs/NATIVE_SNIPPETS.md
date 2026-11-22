@@ -99,15 +99,9 @@ Flutter maps `--flavor X` to an Xcode **scheme** named `X` and build configurati
 
 `ios/ExportOptions.plist` is committed as a template; CI fills `teamID` and the profile mapping from repository variables.
 
-### Hardening
-- Add `ios/Runner/PrivacyInfo.xcprivacy` to the Runner target (Copy Bundle Resources).
-- `Info.plist`:
-  - `NSCameraUsageDescription`
-  - `UIFileSharingEnabled=false`
-  - `LSSupportsOpeningDocumentsInPlace=false`
-  - `ITSAppUsesNonExemptEncryption=false`, if the export-compliance review confirms the exemption
-- `AppDelegate.swift`:
-  - In `applicationWillResignActive`, add a full-screen solid or blur view over the key window. Remove it in `applicationDidBecomeActive`.
-  - Observe `UIScreen.capturedDidChangeNotification` to cover content during screen recording or mirroring.
-  - Handle the `secure_window` channel (no-op on iOS, or toggle the cover).
-- Mark `Application Support/documents` with `isExcludedFromBackup = true` (via a Pigeon call at startup).
+### Hardening (applied)
+- `ios/Runner/PrivacyInfo.xcprivacy` is in the Runner target (Copy Bundle Resources).
+- `Info.plist`: `NSCameraUsageDescription`, `NSFaceIDUsageDescription`, `UIFileSharingEnabled=false`, `LSSupportsOpeningDocumentsInPlace=false`, display name "3dotz Scanner".
+  Still open: `ITSAppUsesNonExemptEncryption=false`, only if the export-compliance review confirms the exemption.
+- `AppDelegate.swift` → `PrivacyCover`: covers the window while the scene is inactive (app-switcher snapshot) and while the screen is captured/mirrored. It listens to `UIScene` notifications instead of overriding `FlutterSceneDelegate` methods. The `secure_window` channel toggles it; it is on before Dart starts.
+- `AppDelegate.swift` sets `isExcludedFromBackup` on `Library/Application Support` (documents + index DB) at launch; done natively instead of via Pigeon.
