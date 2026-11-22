@@ -36,7 +36,7 @@ void main() {
 
   test('shares decrypted content, then deletes it', () async {
     File? seen;
-    final svc = service((file, _) async {
+    final svc = service((file, _, _) async {
       seen = file;
       expect(file.readAsBytesSync(), payload);
     });
@@ -49,7 +49,7 @@ void main() {
   });
 
   test('deletes plaintext when the share fails', () async {
-    final svc = service((_, _) async => throw StateError('share failed'));
+    final svc = service((_, _, _) async => throw StateError('share failed'));
     await expectLater(svc.share(id, fileName: 'a.pdf'), throwsStateError);
     svc.dispose();
     expect(tempDir.listSync(), isEmpty);
@@ -57,7 +57,7 @@ void main() {
 
   test('resume does not purge while a share is in flight', () async {
     late ShareService svc;
-    svc = service((file, _) async {
+    svc = service((file, _, _) async {
       File('${platformDir.path}/copy.pdf').writeAsBytesSync([1, 2, 3]);
       await svc.onAppResumed(); // e.g. iOS bounce while the sheet is open
       expect(file.existsSync(), isTrue);

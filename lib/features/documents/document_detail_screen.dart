@@ -331,6 +331,24 @@ class _Header extends StatelessWidget {
               'Long-press a page to select pages.',
               style: theme.textTheme.bodySmall,
             ),
+          if (doc.pages.where((p) => p.ocrStatus == OcrStatus.pending).length
+              case final pending when pending > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: [
+                  const SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Recognising text on ${pagesLabel(pending)}…',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
           if (doc.tags.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(

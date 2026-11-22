@@ -1,7 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- No INTERNET permission: the release app cannot reach the network.
-         (Flutter adds INTERNET only to the debug/profile manifests.) -->
+    <!-- No network access in release builds: the app cannot reach the
+         network. Google ML Kit (document scanner, text recognition) pulls in
+         Google DataTransport, a telemetry uploader whose manifest adds these
+         two permissions; tools:node="remove" strips them in the merge, so the
+         OS blocks any such upload. ML Kit itself works offline (bundled OCR
+         model; the document scanner runs inside Google Play services).
+         Debug/profile builds still get INTERNET from their own manifests for
+         Flutter tooling. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- App lock (local_auth). -->

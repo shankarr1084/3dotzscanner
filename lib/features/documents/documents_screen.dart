@@ -56,7 +56,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
                 controller: _searchController,
                 autofocus: true,
                 decoration: const InputDecoration(
-                  hintText: 'Search titles',
+                  hintText: 'Search titles and text',
                   border: InputBorder.none,
                 ),
                 onChanged: ref.read(documentSearchProvider.notifier).set,
@@ -155,7 +155,8 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               searching
-                  ? 'Try a different title.'
+                  ? 'Try different words. Text is searchable once a page has '
+                        'been recognised.'
                   : 'Tap Scan to capture a document. Everything stays '
                         'encrypted on this device.',
               textAlign: TextAlign.center,
@@ -221,6 +222,19 @@ class _DocumentCard extends StatelessWidget {
                     '${formatDate(doc.updatedAt)} · ${pagesLabel(doc.pageCount)}',
                     style: theme.textTheme.bodySmall,
                   ),
+                  if (doc.matchSnippet case final snippet?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        snippet.replaceAll(RegExp(r'\s+'), ' '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

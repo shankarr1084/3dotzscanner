@@ -39,6 +39,15 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Fail if the release app can reach the network
+        # Libraries can add permissions through manifest merging (Google
+        # DataTransport adds INTERNET). The app promises no network access.
+        run: |
+          M=build/app/intermediates/merged_manifests/androidPlayStoreRelease/processAndroidPlayStoreReleaseManifest/AndroidManifest.xml
+          test -f "$M" || { echo "merged manifest not found: $M"; exit 1; }
+          if grep -E 'android.permission.(INTERNET|ACCESS_NETWORK_STATE)' "$M"; then
+            echo "::error::Release manifest requests network access"; exit 1
+          fi
       - name: Keep symbols for crash de-obfuscation (never shipped)
         uses: actions/upload-artifact@v4
         with:

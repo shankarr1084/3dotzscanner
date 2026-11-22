@@ -23,9 +23,17 @@ Not done yet:
 - Non-Latin watermark text (needs an embedded font).
 
 ## Iteration 4: OCR and search
-- On-device OCR per page; text stored encrypted in the SQLCipher FTS5 index for full-text search.
-- Searchable PDF (invisible text layer).
-- Clipboard: mark copied text as sensitive (Android 13+ `EXTRA_IS_SENSITIVE`) and auto-clear it after 60 s.
+Implemented (not yet tested on a device):
+- On-device OCR per page: Apple Vision on iOS, ML Kit bundled Latin model on Android, through the app's own method channel (no third-party OCR plugin; ML Kit's iOS SPM package is an unofficial repackaging and includes Google telemetry, so it was not used).
+- Recognised text stored in the SQLCipher database (schema v2) with an FTS5 index; triggers keep it in step with deletes, merges and splits. A background indexer processes new pages and pages from before OCR existed.
+- Search matches titles and page text (word prefixes, accent-insensitive) and shows a snippet.
+- Page text view with copy through a sensitive clipboard: iOS local-only with expiry; Android 13+ `EXTRA_IS_SENSITIVE`, cleared after 60 s.
+- Searchable PDF: an invisible text layer positioned over each recognised line (verified with Apple PDFKit search and pypdf).
+
+Not done yet / limits:
+- Android OCR is Latin script only (other ML Kit models add several MB each); Tamil is not supported by ML Kit at all.
+- The PDF text layer is Latin-1 only (built-in font); other scripts stay searchable inside the app.
+- Re-running OCR on a page (e.g. after a failure) is not exposed in the UI.
 
 ## Recommended new features (privacy-first differentiators)
 | Feature | Why |

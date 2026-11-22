@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/logging/safe_logger.dart';
+import '../../core/ui/share_origin.dart';
 import '../../core/ui/formatting.dart';
 import '../../data/document_store.dart';
 import '../lock/app_lock.dart';
@@ -72,8 +73,12 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
         : 'Only Latin letters, digits and punctuation are supported';
   }
 
+  final _shareButtonKey = GlobalKey();
+
   Future<void> _share() async {
     final doc = widget.doc;
+    final buttonContext = _shareButtonKey.currentContext;
+    final origin = buttonContext == null ? null : shareOriginOf(buttonContext);
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     try {
@@ -82,6 +87,7 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
       final pages = <Uint8List>[
         for (final p in doc.pages) await store.readPage(p.id),
       ];
+      final text = [for (final p in doc.pages) await store.readOcrLines(p.id)];
       if (!mounted) return;
       setState(() => _status = 'Building PDF…');
       final mark = _watermark.text.trim();
@@ -89,6 +95,7 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
           .read(pdfBuilderProvider)
           .build(
             pages,
+            text: text,
             _options.copyWith(
               watermark: () => mark.isEmpty ? null : mark,
               password: () => _protect ? _password.text : null,
@@ -104,7 +111,7 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
           .whileSuspended(
             () => ref
                 .read(shareServiceProvider)
-                .shareBytes(pdf, fileName: '${doc.title}.pdf'),
+                .shareBytes(pdf, fileName: '${doc.title}.pdf', origin: origin),
           );
       pdf.fillRange(0, pdf.length, 0);
       navigator.pop();
@@ -219,6 +226,7 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
+                key: _shareButtonKey,
                 onPressed: busy || _watermarkError != null || !_passwordReady
                     ? null
                     : _share,

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/ui/encrypted_image.dart';
 import '../../data/document_store.dart';
+import '../ocr/page_text_sheet.dart';
 import 'document_actions.dart';
 
 /// Full-screen, zoomable pages of one document.
@@ -67,9 +68,20 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
         title: Text('${index + 1} / ${doc.pages.length}'),
         actions: [
           IconButton(
-            tooltip: 'Share page as image',
-            icon: const Icon(Icons.image_outlined),
-            onPressed: () => sharePage(context, ref, doc: doc, page: page),
+            tooltip: 'Recognised text',
+            icon: const Icon(Icons.text_snippet_outlined),
+            onPressed: () =>
+                showPageTextSheet(context, documentId: doc.id, page: page),
+          ),
+          Builder(
+            // The button's own context, so iPad anchors the share popover
+            // to it.
+            builder: (buttonContext) => IconButton(
+              tooltip: 'Share page as image',
+              icon: const Icon(Icons.image_outlined),
+              onPressed: () =>
+                  sharePage(buttonContext, ref, doc: doc, page: page),
+            ),
           ),
           IconButton(
             tooltip: 'Delete page',

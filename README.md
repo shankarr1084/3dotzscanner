@@ -49,7 +49,7 @@ lib/
     ├── settings/                  # settings screen
     ├── share/share_service.dart   # Decrypt -> share sheet -> cleanup
     ├── pdf/                       # PDF builder, export sheet, AES-256 encryption
-    └── ocr/                       # iteration 4: on-device OCR
+    └── ocr/                       # OCR engine (native channel), background indexer, text sheet
 test/                              # mirrors lib/; helpers/memory_key_store.dart
 ios/Runner/PrivacyInfo.xcprivacy   # Apple privacy manifest
 ios/ExportOptions.plist            # template; CI fills team/profile

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../core/imaging/image_ops.dart';
@@ -5,6 +7,7 @@ import '../core/logging/safe_logger.dart';
 import '../core/util/ids.dart';
 import 'db/app_database.dart';
 import 'document_repository.dart';
+import 'ocr_text.dart';
 
 class DocumentSummary {
   const DocumentSummary({
@@ -14,6 +17,7 @@ class DocumentSummary {
     required this.updatedAt,
     required this.pageCount,
     required this.coverThumbnailId,
+    this.matchSnippet,
   });
 
   final String id;
@@ -22,18 +26,26 @@ class DocumentSummary {
   final DateTime updatedAt;
   final int pageCount;
   final String? coverThumbnailId;
+
+  /// When searching: an excerpt of matching page text, if the match came
+  /// from recognised text rather than the title.
+  final String? matchSnippet;
 }
+
+enum OcrStatus { pending, done, failed }
 
 class PageInfo {
   const PageInfo({
     required this.id,
     required this.position,
     required this.thumbnailId,
+    this.ocrStatus = OcrStatus.pending,
   });
 
   final String id;
   final int position;
   final String? thumbnailId;
+  final OcrStatus ocrStatus;
 }
 
 class DocumentDetail {
@@ -78,22 +90,34 @@ class DocumentStore {
 
   // ---- queries -------------------------------------------------------------
 
-  /// Newest first. [query] filters by title (case-insensitive substring).
+  /// Newest first. [query] matches titles (substring) and recognised page
+  /// text (full-text, word prefixes, accent-insensitive).
   Stream<List<DocumentSummary>> watchAll({String query = ''}) {
     final q = query.trim();
+    final fts = ftsQuery(q);
+    final where = q.isEmpty
+        ? ''
+        : "WHERE d.title LIKE ? ESCAPE '\\' "
+              "${fts == null ? '' : 'OR d.id IN (SELECT document_id FROM page_text WHERE page_text MATCH ?) '}";
     return _db
         .customSelect(
           'SELECT d.id, d.title, d.created_at, d.updated_at, '
           '(SELECT COUNT(*) FROM pages p WHERE p.document_id = d.id) '
           'AS page_count, '
           '(SELECT p.thumbnail_id FROM pages p WHERE p.document_id = d.id '
-          'ORDER BY p.position LIMIT 1) AS cover '
+          'ORDER BY p.position LIMIT 1) AS cover, '
+          '${fts == null ? 'NULL' : "(SELECT snippet(page_text, 0, '', '', '…', 8) FROM page_text WHERE page_text MATCH ? AND document_id = d.id LIMIT 1)"} '
+          'AS snippet '
           'FROM documents d '
-          "${q.isEmpty ? '' : "WHERE d.title LIKE ? ESCAPE '\\' "}"
+          '$where'
           'ORDER BY d.updated_at DESC',
           variables: [
+            if (fts != null) Variable.withString(fts),
             if (q.isNotEmpty) Variable.withString('%${_escapeLike(q)}%'),
+            if (fts != null) Variable.withString(fts),
           ],
+          // page_text is not a drift table; saveOcr also updates `pages`, so
+          // the stream refreshes when text is indexed.
           readsFrom: {_db.documents, _db.pages},
         )
         .watch()
@@ -107,9 +131,22 @@ class DocumentStore {
                 updatedAt: r.read<DateTime>('updated_at'),
                 pageCount: r.read<int>('page_count'),
                 coverThumbnailId: r.readNullable<String>('cover'),
+                matchSnippet: r.readNullable<String>('snippet'),
               ),
           ],
         );
+  }
+
+  /// FTS5 MATCH expression for user input: every word must match as a
+  /// prefix. Each word is quoted, so FTS operators in the input (AND, NEAR,
+  /// "*", ":"...) are treated as text. Null if nothing searchable remains.
+  static String? ftsQuery(String input) {
+    final words = input
+        .split(RegExp(r'\s+'))
+        .where((w) => RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(w))
+        .map((w) => '"${w.replaceAll('"', '""')}"*')
+        .toList();
+    return words.isEmpty ? null : words.join(' ');
   }
 
   /// Emits null once the document is deleted.
@@ -138,6 +175,7 @@ class DocumentStore {
               id: p.id,
               position: p.position,
               thumbnailId: p.thumbnailId,
+              ocrStatus: OcrStatus.values[p.ocrStatus.clamp(0, 2)],
             ),
         ],
         tags: [for (final t in tags) t.tag],
@@ -268,6 +306,83 @@ class DocumentStore {
     });
     await _deleteBlobs([page.id, ?page.thumbnailId]);
     if (removedDocument) SafeLogger.event('document_removed_last_page');
+  }
+
+  // ---- recognised text (iteration 4) ---------------------------------------
+
+  /// Number of pages still waiting for OCR; emits on every change.
+  Stream<int> watchPendingOcrCount() => _db
+      .customSelect(
+        'SELECT COUNT(*) AS n FROM pages WHERE ocr_status = 0',
+        readsFrom: {_db.pages},
+      )
+      .watchSingle()
+      .map((r) => r.read<int>('n'));
+
+  /// Oldest pages first, so documents get indexed in the order scanned.
+  Future<List<String>> pendingOcrPages({int limit = 20}) async {
+    final rows =
+        await (_db.select(_db.pages)
+              ..where((p) => p.ocrStatus.equals(OcrStatus.pending.index))
+              ..orderBy([(p) => OrderingTerm.asc(p.rowId)])
+              ..limit(limit))
+            .get();
+    return [for (final r in rows) r.id];
+  }
+
+  /// Stores the recognised [result] for [pageId] and indexes its text. A
+  /// page deleted meanwhile is ignored.
+  Future<void> saveOcr(String pageId, OcrResult result) =>
+      _db.transaction(() async {
+        final updated =
+            await (_db.update(
+              _db.pages,
+            )..where((p) => p.id.equals(pageId))).write(
+              PagesCompanion(
+                ocrStatus: Value(OcrStatus.done.index),
+                ocrLines: Value(
+                  jsonEncode([for (final l in result.lines) l.toJson()]),
+                ),
+              ),
+            );
+        if (updated == 0) return;
+        await _db.customStatement('DELETE FROM page_text WHERE page_id = ?', [
+          pageId,
+        ]);
+        await _db.customStatement(
+          'INSERT INTO page_text (body, page_id, document_id) '
+          'SELECT ?, id, document_id FROM pages WHERE id = ?',
+          [result.text, pageId],
+        );
+      });
+
+  Future<void> markOcrFailed(String pageId) =>
+      (_db.update(_db.pages)..where((p) => p.id.equals(pageId))).write(
+        PagesCompanion(ocrStatus: Value(OcrStatus.failed.index)),
+      );
+
+  /// Recognised text of a page in reading order; null if not (yet) known.
+  Future<String?> readPageText(String pageId) async {
+    final row = await _db
+        .customSelect(
+          'SELECT body FROM page_text WHERE page_id = ?',
+          variables: [Variable.withString(pageId)],
+        )
+        .getSingleOrNull();
+    return row?.read<String>('body');
+  }
+
+  /// Recognised lines with positions; null if not (yet) recognised.
+  Future<List<OcrLine>?> readOcrLines(String pageId) async {
+    final row = await (_db.select(
+      _db.pages,
+    )..where((p) => p.id.equals(pageId))).getSingleOrNull();
+    final json = row?.ocrLines;
+    if (json == null) return null;
+    return [
+      for (final m in (jsonDecode(json) as List<Object?>))
+        OcrLine.fromJson((m! as Map<Object?, Object?>).cast<String, Object?>()),
+    ];
   }
 
   /// Sets the page order of document [id]. [orderedPageIds] must contain

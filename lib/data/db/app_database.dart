@@ -25,6 +25,13 @@ class Pages extends Table {
   IntColumn get position => integer()();
   TextColumn get thumbnailId => text().nullable()();
 
+  /// OcrStatus index: 0 pending, 1 done, 2 failed. (Schema v2.)
+  IntColumn get ocrStatus => integer().withDefault(const Constant(0))();
+
+  /// Recognised lines with boxes, JSON (for the searchable-PDF text layer).
+  /// The plain text is in the FTS5 table `page_text`. (Schema v2.)
+  TextColumn get ocrLines => text().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
@@ -55,7 +62,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -64,9 +71,38 @@ class AppDatabase extends _$AppDatabase {
       await customStatement(
         'CREATE INDEX pages_by_document ON pages (document_id, position)',
       );
+      await _createTextIndex();
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.addColumn(pages, pages.ocrStatus);
+        await m.addColumn(pages, pages.ocrLines);
+        await _createTextIndex();
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  /// Full-text index of recognised page text (iteration 4). Lives in the
+  /// SQLCipher database, so it is encrypted like everything else. Triggers
+  /// keep it in step with `pages`, including deletes cascaded from
+  /// `documents` and pages moved by merge/split.
+  Future<void> _createTextIndex() async {
+    await customStatement(
+      'CREATE VIRTUAL TABLE page_text USING fts5('
+      'body, page_id UNINDEXED, document_id UNINDEXED, '
+      "tokenize = 'unicode61 remove_diacritics 2')",
+    );
+    await customStatement(
+      'CREATE TRIGGER pages_text_delete AFTER DELETE ON pages BEGIN '
+      'DELETE FROM page_text WHERE page_id = old.id; END',
+    );
+    await customStatement(
+      'CREATE TRIGGER pages_text_move AFTER UPDATE OF document_id ON pages '
+      'BEGIN UPDATE page_text SET document_id = new.document_id '
+      'WHERE page_id = new.id; END',
+    );
+  }
 }

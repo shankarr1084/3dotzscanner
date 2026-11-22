@@ -50,6 +50,18 @@ final thumbnailProvider = FutureProvider.autoDispose.family<Uint8List, String>(
   (ref, id) => ref.watch(documentStoreProvider).readThumbnail(id),
 );
 
+/// Recognised text of a page; null while OCR hasn't run (or failed). Keyed
+/// by OCR status too, so it re-reads once recognition finishes.
+final pageTextProvider = FutureProvider.autoDispose
+    .family<String?, (String, OcrStatus)>(
+      (ref, key) => ref.watch(documentStoreProvider).readPageText(key.$1),
+    );
+
+/// Pages still waiting for text recognition.
+final pendingOcrProvider = StreamProvider.autoDispose<int>(
+  (ref) => ref.watch(documentStoreProvider).watchPendingOcrCount(),
+);
+
 final pageImageProvider = FutureProvider.autoDispose.family<Uint8List, String>(
   (ref, id) => ref.watch(documentStoreProvider).readPage(id),
 );

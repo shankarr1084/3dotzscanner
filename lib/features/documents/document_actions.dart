@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/logging/safe_logger.dart';
+import '../../core/ui/share_origin.dart';
 import '../../data/document_store.dart';
 import '../lock/app_lock.dart';
 
@@ -15,6 +16,7 @@ Future<void> sharePage(
   required PageInfo page,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
+  final origin = shareOriginOf(context);
   final name = doc.pages.length > 1
       ? '${doc.title} - page ${page.position + 1}.jpg'
       : '${doc.title}.jpg';
@@ -24,7 +26,12 @@ Future<void> sharePage(
         .whileSuspended(
           () => ref
               .read(shareServiceProvider)
-              .share(page.id, fileName: name, mimeType: 'image/jpeg'),
+              .share(
+                page.id,
+                fileName: name,
+                mimeType: 'image/jpeg',
+                origin: origin,
+              ),
         );
   } on Exception catch (e) {
     SafeLogger.event('share_failed', errorType: e);

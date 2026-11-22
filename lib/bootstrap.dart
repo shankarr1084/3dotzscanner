@@ -23,6 +23,8 @@ import 'data/document_store.dart';
 import 'data/settings_repository.dart';
 import 'features/lock/app_lock.dart';
 import 'features/lock/authenticator.dart';
+import 'features/ocr/ocr_engine.dart';
+import 'features/ocr/ocr_indexer.dart';
 import 'features/scan/cunning_page_capture.dart';
 import 'features/share/share_service.dart';
 
@@ -71,6 +73,10 @@ Future<void> bootstrap(Flavor flavor) async {
   );
   await share.purge(); // leftovers from a crash or kill mid-share
   await store.sweepOrphans(); // pages from an interrupted scan
+
+  // Recognises text for new pages (and pages from before OCR existed) in
+  // the background, on the device.
+  OcrIndexer(store: store, engine: const PlatformOcrEngine()).start();
 
   final lock = await AppLockController.load(
     authenticator: LocalAuthAuthenticator(),

@@ -2,13 +2,17 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/logging/safe_logger.dart';
 import '../../data/document_repository.dart';
 
-typedef Sharer = Future<void> Function(File file, String mimeType);
+/// [origin] is the global rect of the control that started the share. iPad
+/// requires it to anchor the share popover; iPhone and Android ignore it.
+typedef Sharer =
+    Future<void> Function(File file, String mimeType, Rect? origin);
 
 /// Decrypt on the fly -> hand to the OS share sheet -> delete.
 ///
@@ -41,9 +45,16 @@ class ShareService {
   int _inFlight = 0;
   Timer? _ttlTimer;
 
-  static Future<void> _defaultSharer(File file, String mimeType) async {
+  static Future<void> _defaultSharer(
+    File file,
+    String mimeType,
+    Rect? origin,
+  ) async {
     await SharePlus.instance.share(
-      ShareParams(files: [XFile(file.path, mimeType: mimeType)]),
+      ShareParams(
+        files: [XFile(file.path, mimeType: mimeType)],
+        sharePositionOrigin: origin,
+      ),
     );
   }
 
@@ -53,8 +64,13 @@ class ShareService {
     String id, {
     required String fileName,
     String mimeType = 'application/pdf',
-  }) =>
-      _shareVia(fileName, mimeType, (plain) => _repo.decryptToFile(id, plain));
+    Rect? origin,
+  }) => _shareVia(
+    fileName,
+    mimeType,
+    origin,
+    (plain) => _repo.decryptToFile(id, plain),
+  );
 
   /// Shares in-memory [bytes] (e.g. a freshly built PDF) as [fileName], with
   /// the same temp-file cleanup as [share].
@@ -62,15 +78,18 @@ class ShareService {
     Uint8List bytes, {
     required String fileName,
     String mimeType = 'application/pdf',
+    Rect? origin,
   }) => _shareVia(
     fileName,
     mimeType,
+    origin,
     (plain) => plain.writeAsBytes(bytes, flush: true),
   );
 
   Future<void> _shareVia(
     String fileName,
     String mimeType,
+    Rect? origin,
     Future<void> Function(File plain) write,
   ) async {
     final dir = Directory('${_tempDir.path}/${_randomName()}');
@@ -79,7 +98,7 @@ class ShareService {
     _inFlight++;
     try {
       await write(plain);
-      await _sharer(plain, mimeType);
+      await _sharer(plain, mimeType, origin);
     } finally {
       _inFlight--;
       await _deleteQuietly(dir);

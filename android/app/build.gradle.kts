@@ -79,4 +79,6 @@ flutter {
 dependencies {
     // Theme.AppCompat for LaunchTheme (local_auth requirement on Android <= 8).
     implementation("androidx.appcompat:appcompat:1.7.1")
+    // On-device OCR, Latin script, model bundled in the APK (no download).
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

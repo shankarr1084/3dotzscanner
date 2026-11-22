@@ -1,9 +1,13 @@
 import Flutter
 import UIKit
+import UniformTypeIdentifiers
+import Vision
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var secureWindowChannel: FlutterMethodChannel?
+  private var ocrChannel: FlutterMethodChannel?
+  private var clipboardChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -33,6 +37,55 @@ import UIKit
       result(nil)
     }
     secureWindowChannel = channel
+
+    let messenger = engineBridge.applicationRegistrar.messenger()
+
+    // Dart: lib/features/ocr/ocr_engine.dart
+    let ocr = FlutterMethodChannel(name: "com.threedotz.scanner/ocr", binaryMessenger: messenger)
+    ocr.setMethodCallHandler { call, result in
+      guard call.method == "recognize",
+        let args = call.arguments as? [String: Any],
+        let data = (args["image"] as? FlutterStandardTypedData)?.data
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      TextRecognizer.recognize(data) { outcome in
+        DispatchQueue.main.async {
+          switch outcome {
+          case .success(let lines): result(["lines": lines])
+          case .failure(let error):
+            result(FlutterError(code: "ocr_failed", message: error.localizedDescription, details: nil))
+          }
+        }
+      }
+    }
+    ocrChannel = ocr
+
+    // Dart: lib/core/security/sensitive_clipboard.dart
+    let clipboard = FlutterMethodChannel(
+      name: "com.threedotz.scanner/clipboard", binaryMessenger: messenger)
+    clipboard.setMethodCallHandler { call, result in
+      guard call.method == "copySensitive",
+        let args = call.arguments as? [String: Any],
+        let text = args["text"] as? String
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let seconds = (args["clearAfterSeconds"] as? Int) ?? 60
+      // localOnly: never synced to other devices via Universal Clipboard.
+      // expirationDate: iOS removes the item itself, even if the app is
+      // killed in the meantime.
+      UIPasteboard.general.setItems(
+        [[UTType.utf8PlainText.identifier: text]],
+        options: [
+          .localOnly: true,
+          .expirationDate: Date().addingTimeInterval(TimeInterval(seconds)),
+        ])
+      result(nil)
+    }
+    clipboardChannel = clipboard
   }
 
   /// Encrypted pages and the index live under Application Support
@@ -47,6 +100,51 @@ import UIKit
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? url.setResourceValues(values)
+  }
+}
+
+/// On-device OCR with Apple's Vision framework (part of iOS: no network, no
+/// third-party code). Returns one entry per recognised line with a bounding
+/// box normalised to 0...1, origin top-left.
+enum TextRecognizer {
+  enum Failure: Error { case undecodableImage }
+
+  static func recognize(
+    _ data: Data, completion: @escaping (Result<[[String: Any]], Error>) -> Void
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      guard let image = UIImage(data: data)?.cgImage else {
+        completion(.failure(Failure.undecodableImage))
+        return
+      }
+      // No completion handler: results are read after perform() returns,
+      // so the Flutter reply is sent exactly once, success or failure.
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      request.usesLanguageCorrection = true
+      if #available(iOS 16.0, *) {
+        request.automaticallyDetectsLanguage = true
+      }
+      do {
+        // Pages are stored upright (orientation baked in, EXIF stripped).
+        try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
+      } catch {
+        completion(.failure(error))
+        return
+      }
+      let lines: [[String: Any]] = (request.results ?? []).compactMap { obs in
+        guard let candidate = obs.topCandidates(1).first else { return nil }
+        let b = obs.boundingBox  // normalised, origin bottom-left
+        return [
+          "text": candidate.string,
+          "left": Double(b.minX),
+          "top": Double(1 - b.maxY),
+          "width": Double(b.width),
+          "height": Double(b.height),
+        ]
+      }
+      completion(.success(lines))
+    }
   }
 }
 

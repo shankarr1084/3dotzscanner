@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:scanner/data/ocr_text.dart';
 import 'package:scanner/features/pdf/pdf_builder.dart';
 
 Uint8List jpeg(int w, int h, {bool withExif = false}) {
@@ -129,6 +130,39 @@ void main() {
       PdfBuilder.buildSync([
         jpeg(10, 10),
       ], const PdfExportOptions(watermark: 'நகல்')),
+      throwsArgumentError,
+    );
+  });
+
+  test('recognised text becomes an invisible, searchable layer', () async {
+    const lines = [
+      OcrLine(
+        text: 'Invoice 4711',
+        left: 0.1,
+        top: 0.1,
+        width: 0.5,
+        height: 0.05,
+      ),
+      OcrLine(text: 'Total due', left: 0.1, top: 0.8, width: 0.3, height: 0.04),
+      OcrLine(text: 'நகல் only', left: 0.1, top: 0.5, width: 0.3, height: 0.04),
+    ];
+    final pdf = await PdfBuilder.buildSync(
+      [jpeg(600, 800), jpeg(600, 800)],
+      const PdfExportOptions(pageSize: PdfPageSize.fit),
+      text: [lines, null],
+      compress: false,
+    );
+    dump('searchable', pdf);
+    final text = String.fromCharCodes(pdf);
+    expect(text, contains('(Invoice 4711)'));
+    expect(text, contains('(Total due)'));
+    expect(text, contains('(only)'), reason: 'Latin part kept');
+    expect(text, contains('3 Tr'), reason: 'invisible render mode');
+  });
+
+  test('text list must match the page count', () {
+    expect(
+      PdfBuilder.buildSync([jpeg(10, 10)], const PdfExportOptions(), text: []),
       throwsArgumentError,
     );
   });

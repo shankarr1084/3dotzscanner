@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../data/ocr_text.dart';
 import 'pdf_aes256_encryption.dart';
 
 enum PdfPageSize {
@@ -87,17 +88,28 @@ class PdfExportOptions {
 class PdfBuilder {
   const PdfBuilder();
 
-  Future<Uint8List> build(List<Uint8List> pages, PdfExportOptions options) {
+  /// [text] (optional, same length as [pages]) holds each page's recognised
+  /// lines; they become an invisible text layer, so the PDF is searchable
+  /// and its text selectable.
+  Future<Uint8List> build(
+    List<Uint8List> pages,
+    PdfExportOptions options, {
+    List<List<OcrLine>?>? text,
+  }) {
     if (pages.isEmpty) throw ArgumentError.value(pages, 'pages');
-    return Isolate.run(() => buildSync(pages, options));
+    return Isolate.run(() => buildSync(pages, options, text: text));
   }
 
   /// [compress] is off only in tests, to inspect the PDF structure.
   static Future<Uint8List> buildSync(
     List<Uint8List> pages,
     PdfExportOptions options, {
+    List<List<OcrLine>?>? text,
     bool compress = true,
   }) async {
+    if (text != null && text.length != pages.length) {
+      throw ArgumentError.value(text, 'text', 'one entry per page');
+    }
     final mark = options.watermark?.trim();
     if (mark != null &&
         mark.isNotEmpty &&
@@ -112,8 +124,10 @@ class PdfBuilder {
         userPassword: password,
       );
     }
-    for (final page in pages) {
+    final textFont = PdfFont.helvetica(doc.document);
+    for (final (index, page) in pages.indexed) {
       final image = _prepare(page, options.quality);
+      final lines = text?[index];
       final format = switch (options.pageSize) {
         PdfPageSize.a4 => PdfPageFormat.a4,
         PdfPageSize.letter => PdfPageFormat.letter,
@@ -137,6 +151,17 @@ class PdfBuilder {
             alignment: pw.Alignment.center,
             children: [
               pw.Center(child: pw.Image(memory, fit: pw.BoxFit.contain)),
+              if (lines != null && lines.isNotEmpty)
+                pw.CustomPaint(
+                  size: PdfPoint(oriented.width, oriented.height),
+                  foregroundPainter: (canvas, size) => _paintTextLayer(
+                    canvas,
+                    size,
+                    textFont,
+                    lines,
+                    image.width / image.height,
+                  ),
+                ),
               if (mark != null && mark.isNotEmpty) _watermark(mark, oriented),
             ],
           ),
@@ -144,6 +169,50 @@ class PdfBuilder {
       );
     }
     return doc.save();
+  }
+
+  /// Draws each recognised line invisibly (text render mode 3) over the
+  /// same spot in the page image: sized to the line height and horizontally
+  /// scaled to the line width, so search hits and selections line up with
+  /// the visible words. The built-in font only encodes Latin-1; other
+  /// characters are left out of the layer (they stay visible in the image).
+  static void _paintTextLayer(
+    PdfGraphics canvas,
+    PdfPoint page,
+    PdfFont font,
+    List<OcrLine> lines,
+    double imageAspect,
+  ) {
+    // Where BoxFit.contain put the image on the page (origin bottom-left).
+    final pageAspect = page.x / page.y;
+    final w = imageAspect > pageAspect ? page.x : page.y * imageAspect;
+    final h = imageAspect > pageAspect ? page.x / imageAspect : page.y;
+    final dx = (page.x - w) / 2, dy = (page.y - h) / 2;
+
+    for (final line in lines) {
+      final text = String.fromCharCodes(
+        line.text.runes.map((c) => c >= 0x20 && c <= 0xFF ? c : 0x20),
+      ).trim();
+      if (text.isEmpty) continue;
+      final lineH = line.height * h;
+      final targetW = line.width * w;
+      if (lineH <= 0 || targetW <= 0) continue;
+      final fontSize = lineH * 0.78;
+      final natural = font.stringMetrics(text).width * fontSize;
+      if (natural <= 0) continue;
+      final x = dx + line.left * w;
+      // Baseline: bottom of the box plus Helvetica's descent (~0.21 em).
+      final y = dy + h - (line.top * h + lineH) + fontSize * 0.21;
+      canvas.drawString(
+        font,
+        fontSize,
+        text,
+        x,
+        y,
+        scale: (targetW / natural).clamp(0.1, 10.0),
+        mode: PdfTextRenderingMode.invisible,
+      );
+    }
   }
 
   /// Large, semi-transparent text along the page diagonal. It is drawn as
