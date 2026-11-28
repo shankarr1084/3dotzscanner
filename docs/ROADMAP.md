@@ -51,12 +51,20 @@ Implemented (not yet tested on a device):
 Still missing compared with CamScanner (deliberately deferred):
 | Feature | Why deferred / what it needs |
 |---|---|
-| Import existing PDFs / images from Files | Needs a PDF renderer (`pdfrx`/PDFium: native lib, 16 KB alignment check) and a multi-file picker in the native `files` channel. |
-| Print | `printing` plugin (check SPM support and that it adds no network permission), or a native print channel. iOS share sheet already offers Print for PDFs. |
 | QR / barcode scanning | `google_mlkit_barcode_scanning` (ADR library map); needs device testing. |
 | Compress a document in place | Export presets only affect the shared PDF. |
 | PDF → Word/Excel, translation, cloud sync | Need server-side or large on-device models; conflict with the no-network design. |
 | Book mode (split a two-page spread) | Could reuse the crop pipeline; low priority. |
+
+## Iteration 6: import and print
+Implemented (unit-tested; native code compiled but not yet run on a device):
+- **Import PDFs and images from Files** (home → upload button; document → *Add pages from files*). Several files at once, kept in the picked order; the document is named after the first file.
+  - PDF pages are rasterised by the **OS renderer** (`android.graphics.pdf.PdfRenderer`, iOS PDFKit) through the app's own `com.threedotz.scanner/pdf` channel, about 250 dpi on A4, one page at a time, and encrypted immediately. No PDFium/pdfrx copy is bundled, so there is no new native library to audit or 16 KB-align, and nothing for CocoaPods.
+  - Password-protected PDFs: the user is asked for the password (again after a wrong one). Android can only open them from Android 15 (`LoadParams`); older versions get an explanation.
+  - Images are decoded, turned upright, shrunk to at most 4000 px and re-encoded without EXIF/GPS. Formats Dart can't decode (HEIC) go through the OS decoder first.
+  - Limit of 500 pages per import; cancel at any time; on failure or cancel, pages saved so far are deleted. Picked copies are deleted afterwards and purged at startup.
+  - Imported pages are recognised by OCR like scans; the original PDF's text layer is not reused.
+- **Print** (share menu → Print): same options as PDF export (page size, quality, watermark, ID-card layout; no password). The PDF is handed to the print framework in memory (`PrintManager` / `UIPrintInteractionController`) via `com.threedotz.scanner/print`; the app writes no plaintext file.
 
 ## Recommended new features (privacy-first differentiators)
 | Feature | Why |

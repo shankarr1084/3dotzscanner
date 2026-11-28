@@ -101,6 +101,7 @@ Future<void> _startSession() async {
     ],
   );
   await share.purge(); // leftovers from a crash or kill mid-share
+  await _purgePickedCopies(cache); // files picked for import/restore
   await store.sweepOrphans(); // pages from an interrupted scan
   await store.purgeExpiredTrash(); // recycle bin entries older than 30 days
 
@@ -157,4 +158,25 @@ Future<void> _startSession() async {
       child: const ScannerApp(),
     ),
   );
+}
+
+/// The system picker hands the app private copies of picked files (PDFs and
+/// images to import, backups to restore). They are deleted after use; this
+/// catches copies left by a crash or kill: Android `<cache>/picked`, iOS
+/// `tmp/<bundle id>-Inbox`.
+Future<void> _purgePickedCopies(Directory cache) async {
+  try {
+    final dirs = [
+      Directory('${cache.path}/picked'),
+      if (Platform.isIOS)
+        ...Directory.systemTemp.listSync().whereType<Directory>().where(
+          (d) => d.path.endsWith('-Inbox'),
+        ),
+    ];
+    for (final d in dirs) {
+      if (await d.exists()) await d.delete(recursive: true);
+    }
+  } on FileSystemException catch (e) {
+    SafeLogger.event('picked_cleanup_failed', errorType: e);
+  }
 }

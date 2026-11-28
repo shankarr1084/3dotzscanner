@@ -53,6 +53,8 @@ lib/
     ├── backup/                    # .3dzbak format (Argon2id + AES-256-GCM), export/restore
     ├── wipe/                      # Erase all data (crypto-shredding, crash-safe)
     ├── pdf/                       # PDF builder, export sheet, AES-256, annotation flattening
+    ├── import/                    # import PDFs/images from Files (OS PDF renderer via method channel)
+    ├── print/                     # system print dialog for an in-memory PDF
     └── ocr/                       # OCR engine (native channel), background indexer, text sheet
 test/                              # mirrors lib/; helpers/memory_key_store.dart
 ios/Runner/PrivacyInfo.xcprivacy   # Apple privacy manifest

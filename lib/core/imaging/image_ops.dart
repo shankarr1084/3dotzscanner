@@ -139,6 +139,11 @@ class ImageOps {
     int quality = jpegQuality,
   }) => Isolate.run(() => _encode(_decode(bytes), quality: quality));
 
+  /// Strips metadata, bakes in the orientation and shrinks the image so its
+  /// longest side is at most [maxSide] (imported photos can be 50 MP+).
+  Future<Uint8List> fitAndSanitize(Uint8List bytes, int maxSide) =>
+      Isolate.run(() => _encode(_fit(_decode(bytes), maxSide)));
+
   /// Strips metadata and normalises orientation without other changes.
   Future<Uint8List> sanitize(Uint8List jpeg) =>
       Isolate.run(() => _encode(_decode(jpeg)));

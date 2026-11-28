@@ -1,4 +1,5 @@
 import Flutter
+import PDFKit
 import UIKit
 import UniformTypeIdentifiers
 import Vision
@@ -9,7 +10,10 @@ import Vision
   private var ocrChannel: FlutterMethodChannel?
   private var clipboardChannel: FlutterMethodChannel?
   private var filesChannel: FlutterMethodChannel?
+  private var pdfChannel: FlutterMethodChannel?
+  private var printChannel: FlutterMethodChannel?
   private let filePicker = FilePicker()
+  private let pdfImporter = PdfImporter()
 
   override func application(
     _ application: UIApplication,
@@ -92,13 +96,51 @@ import Vision
     // Dart: lib/core/files/file_picker.dart
     let files = FlutterMethodChannel(name: "com.threedotz.scanner/files", binaryMessenger: messenger)
     files.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "pickFile", let self = self else {
+      guard let self = self else { return }
+      switch call.method {
+      case "pickFile":
+        self.filePicker.pick(types: [.data], multiple: false, result: result)
+      case "pickFiles":
+        let args = call.arguments as? [String: Any]
+        let mimes = (args?["mimeTypes"] as? [String]) ?? []
+        let types = mimes.compactMap { mime -> UTType? in
+          mime == "image/*" ? .image : UTType(mimeType: mime)
+        }
+        self.filePicker.pick(
+          types: types.isEmpty ? [.data] : types, multiple: true, result: result)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    filesChannel = files
+
+    // Dart: lib/features/import/pdf_renderer.dart
+    let pdf = FlutterMethodChannel(name: "com.threedotz.scanner/pdf", binaryMessenger: messenger)
+    pdf.setMethodCallHandler { [weak self] call, result in
+      guard let self = self, let args = call.arguments as? [String: Any] else {
         result(FlutterMethodNotImplemented)
         return
       }
-      self.filePicker.pick(result: result)
+      self.pdfImporter.handle(method: call.method, args: args, result: result)
     }
-    filesChannel = files
+    pdfChannel = pdf
+
+    // Dart: lib/features/print/print_service.dart
+    let printing = FlutterMethodChannel(
+      name: "com.threedotz.scanner/print", binaryMessenger: messenger)
+    printing.setMethodCallHandler { call, result in
+      guard call.method == "printPdf",
+        let args = call.arguments as? [String: Any],
+        let data = (args["pdf"] as? FlutterStandardTypedData)?.data
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      PdfPrinter.print(
+        data, jobName: (args["jobName"] as? String) ?? "Document",
+        origin: args["origin"] as? [Double], result: result)
+    }
+    printChannel = printing
   }
 
   /// Encrypted pages and the index live under Application Support
@@ -116,40 +158,175 @@ import Vision
   }
 }
 
-/// Lets the user choose one file (e.g. a backup) with the system document
-/// picker. asCopy: the app gets a private copy in its tmp folder and no
-/// access to anything else. Returns the copy's path, or nil if cancelled.
+private func topViewController() -> UIViewController? {
+  let scene = UIApplication.shared.connectedScenes
+    .compactMap { $0 as? UIWindowScene }
+    .first { $0.activationState == .foregroundActive }
+  guard var top = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+    return nil
+  }
+  while let presented = top.presentedViewController { top = presented }
+  return top
+}
+
+/// Lets the user choose files with the system document picker. asCopy: the
+/// app gets private copies in its tmp folder and no access to anything else.
+/// Single mode returns the copy's path; multiple mode returns
+/// [{path, name}]. Nil if cancelled.
 final class FilePicker: NSObject, UIDocumentPickerDelegate {
   private var pending: FlutterResult?
+  private var multiple = false
 
-  func pick(result: @escaping FlutterResult) {
+  func pick(types: [UTType], multiple: Bool, result: @escaping FlutterResult) {
     guard pending == nil else {
       result(FlutterError(code: "busy", message: "picker already open", details: nil))
       return
     }
-    let scene = UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive }
-    guard var top = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+    guard let top = topViewController() else {
       result(FlutterError(code: "no_ui", message: "no window", details: nil))
       return
     }
-    while let presented = top.presentedViewController { top = presented }
     pending = result
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+    self.multiple = multiple
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
     picker.delegate = self
-    picker.allowsMultipleSelection = false
+    picker.allowsMultipleSelection = multiple
     top.present(picker, animated: true)
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    pending?(urls.first?.path)
+    if multiple {
+      pending?(urls.map { ["path": $0.path, "name": $0.lastPathComponent] })
+    } else {
+      pending?(urls.first?.path)
+    }
     pending = nil
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
     pending?(nil)
     pending = nil
+  }
+}
+
+/// Renders pages of a PDF chosen for import with PDFKit (part of iOS), one at
+/// a time, so a long PDF never has to be in memory as images all at once.
+/// All work runs on one serial queue; documents are referenced by handle.
+final class PdfImporter {
+  private let queue = DispatchQueue(label: "com.threedotz.scanner.pdf", qos: .userInitiated)
+  private var docs: [Int: PDFDocument] = [:]
+  private var nextHandle = 1
+
+  func handle(method: String, args: [String: Any], result: @escaping FlutterResult) {
+    queue.async {
+      let reply = self.run(method: method, args: args)
+      DispatchQueue.main.async { result(reply) }
+    }
+  }
+
+  private func run(method: String, args: [String: Any]) -> Any? {
+    switch method {
+    case "open":
+      guard let path = args["path"] as? String,
+        let doc = PDFDocument(url: URL(fileURLWithPath: path))
+      else { return FlutterError(code: "open_failed", message: nil, details: nil) }
+      if doc.isLocked {
+        guard let password = args["password"] as? String else {
+          return FlutterError(code: "password_required", message: nil, details: nil)
+        }
+        if !doc.unlock(withPassword: password) {
+          return FlutterError(code: "wrong_password", message: nil, details: nil)
+        }
+      }
+      let handle = nextHandle
+      nextHandle += 1
+      docs[handle] = doc
+      return ["handle": handle, "pageCount": doc.pageCount]
+    case "render":
+      guard let handle = args["handle"] as? Int, let doc = docs[handle],
+        let index = args["index"] as? Int, let page = doc.page(at: index)
+      else { return FlutterError(code: "render_failed", message: "bad page", details: nil) }
+      let maxSide = CGFloat((args["maxSide"] as? Int) ?? 2000)
+      var box = page.bounds(for: .mediaBox).size
+      if page.rotation % 180 != 0 { box = CGSize(width: box.height, height: box.width) }
+      let scale = maxSide / max(box.width, box.height, 1)
+      let size = CGSize(width: max(1, (box.width * scale).rounded()), height: max(1, (box.height * scale).rounded()))
+      let thumb = page.thumbnail(of: size, for: .mediaBox)
+      guard let jpeg = Self.opaqueJpeg(thumb, size: size) else {
+        return FlutterError(code: "render_failed", message: nil, details: nil)
+      }
+      return FlutterStandardTypedData(bytes: jpeg)
+    case "close":
+      if let handle = args["handle"] as? Int { docs.removeValue(forKey: handle) }
+      return nil
+    case "decodeImage":
+      // HEIC and other formats Dart can't decode; drawing bakes in the
+      // orientation and drops all metadata.
+      guard let path = args["path"] as? String, let image = UIImage(contentsOfFile: path)
+      else { return FlutterError(code: "decode_failed", message: nil, details: nil) }
+      let maxSide = CGFloat((args["maxSide"] as? Int) ?? 4000)
+      let scale = min(1, maxSide / max(image.size.width, image.size.height, 1))
+      let size = CGSize(
+        width: max(1, (image.size.width * scale).rounded()),
+        height: max(1, (image.size.height * scale).rounded()))
+      guard let jpeg = Self.opaqueJpeg(image, size: size) else {
+        return FlutterError(code: "decode_failed", message: nil, details: nil)
+      }
+      return FlutterStandardTypedData(bytes: jpeg)
+    default:
+      return FlutterMethodNotImplemented
+    }
+  }
+
+  /// White background (transparent PDF areas would otherwise turn black),
+  /// scale 1 so `size` is in pixels.
+  private static func opaqueJpeg(_ image: UIImage, size: CGSize) -> Data? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let rendered = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+      UIColor.white.setFill()
+      ctx.fill(CGRect(origin: .zero, size: size))
+      image.draw(in: CGRect(origin: .zero, size: size))
+    }
+    return rendered.jpegData(compressionQuality: 0.92)
+  }
+}
+
+/// System print dialog for an in-memory PDF. Replies when the dialog closes
+/// (true if a job was sent). `origin` ([x, y, w, h] in window points) anchors
+/// the popover on iPad.
+enum PdfPrinter {
+  static func print(_ pdf: Data, jobName: String, origin: [Double]?, result: @escaping FlutterResult) {
+    guard UIPrintInteractionController.isPrintingAvailable else {
+      result(FlutterError(code: "unavailable", message: nil, details: nil))
+      return
+    }
+    let controller = UIPrintInteractionController.shared
+    let info = UIPrintInfo.printInfo()
+    info.outputType = .general
+    info.jobName = jobName
+    controller.printInfo = info
+    controller.printingItem = pdf
+    let completion: UIPrintInteractionController.CompletionHandler = { controller, completed, error in
+      controller.printingItem = nil
+      if error != nil {
+        result(FlutterError(code: "print_failed", message: nil, details: nil))
+      } else {
+        result(completed)
+      }
+    }
+    if UIDevice.current.userInterfaceIdiom == .pad, let view = topViewController()?.view {
+      let rect: CGRect
+      if let o = origin, o.count == 4 {
+        rect = CGRect(x: o[0], y: o[1], width: o[2], height: o[3])
+      } else {
+        rect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+      }
+      controller.present(from: rect, in: view, animated: true, completionHandler: completion)
+    } else {
+      controller.present(animated: true, completionHandler: completion)
+    }
   }
 }
 

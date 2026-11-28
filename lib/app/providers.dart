@@ -8,6 +8,9 @@ import '../data/document_repository.dart';
 import '../data/document_store.dart';
 import '../data/settings_repository.dart';
 import '../features/backup/backup_service.dart';
+import '../features/import/import_backend.dart';
+import '../features/import/import_service.dart';
+import '../features/print/print_service.dart';
 import '../features/scan/scan_flow.dart';
 import '../features/share/share_service.dart';
 
@@ -24,6 +27,17 @@ final cameraCaptureProvider = Provider<PageCapture>((ref) => _overridden());
 final galleryCaptureProvider = Provider<PageCapture>((ref) => _overridden());
 final imageOpsProvider = Provider<ImageOps>((ref) => const ImageOps());
 final backupServiceProvider = Provider<BackupService>((ref) => _overridden());
+final importBackendProvider = Provider<ImportBackend>(
+  (ref) => const PlatformImportBackend(),
+);
+final importServiceProvider = Provider<ImportService>(
+  (ref) => ImportService(
+    repository: ref.watch(documentRepositoryProvider),
+    backend: ref.watch(importBackendProvider),
+    imageOps: ref.watch(imageOpsProvider),
+  ),
+);
+final printerProvider = Provider<Printer>((ref) => const PlatformPrinter());
 
 /// Erases everything (master key first) and restarts with an empty app.
 final eraseAllDataProvider = Provider<Future<void> Function()>(

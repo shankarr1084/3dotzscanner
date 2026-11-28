@@ -8,11 +8,12 @@ import '../../app/providers.dart';
 import '../../core/ui/encrypted_image.dart';
 import '../../core/ui/formatting.dart';
 import '../../data/document_store.dart';
+import '../import/import_actions.dart';
 import '../pdf/pdf_export_sheet.dart';
 import '../scan/scan_actions.dart';
 import 'document_actions.dart';
 
-enum _ShareAs { pdf, images, text }
+enum _ShareAs { pdf, images, text, print }
 
 enum _Menu {
   rename,
@@ -20,6 +21,7 @@ enum _Menu {
   reorder,
   merge,
   addFromPhotos,
+  addFromFiles,
   duplicate,
   copyText,
   delete,
@@ -81,6 +83,13 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
         await _merge(doc);
       case _Menu.addFromPhotos:
         await _addPages(ScanSource.gallery);
+      case _Menu.addFromFiles:
+        setState(() => _busy = true);
+        try {
+          await importFromFiles(context, ref, intoDocumentId: doc.id);
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
       case _Menu.duplicate:
         setState(() => _busy = true);
         try {
@@ -141,6 +150,13 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
               subtitle: const Text('Recognised text of all pages'),
               onTap: () => Navigator.pop(context, _ShareAs.text),
             ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.print_outlined),
+              title: const Text('Print'),
+              subtitle: const Text('AirPrint, Mopria or any installed printer'),
+              onTap: () => Navigator.pop(context, _ShareAs.print),
+            ),
           ],
         ),
       ),
@@ -149,6 +165,8 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
     switch (choice) {
       case _ShareAs.pdf:
         await showPdfExportSheet(context, doc);
+      case _ShareAs.print:
+        await showPdfExportSheet(context, doc, print: true);
       case _ShareAs.images:
         await sharePagesAsImages(
           _shareAnchor.currentContext ?? context,
@@ -357,6 +375,10 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
           const PopupMenuItem(
             value: _Menu.addFromPhotos,
             child: Text('Add pages from photos'),
+          ),
+          const PopupMenuItem(
+            value: _Menu.addFromFiles,
+            child: Text('Add pages from files (PDF, images)'),
           ),
           const PopupMenuItem(value: _Menu.duplicate, child: Text('Duplicate')),
           const PopupMenuItem(

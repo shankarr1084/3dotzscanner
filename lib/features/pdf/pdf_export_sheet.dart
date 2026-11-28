@@ -9,6 +9,7 @@ import '../../core/ui/share_origin.dart';
 import '../../core/ui/formatting.dart';
 import '../../data/document_store.dart';
 import '../lock/app_lock.dart';
+import '../print/print_service.dart';
 import 'pdf_aes256_encryption.dart';
 import 'pdf_builder.dart';
 
@@ -16,24 +17,34 @@ final pdfBuilderProvider = Provider<PdfBuilder>((ref) => const PdfBuilder());
 
 /// Options sheet -> build PDF in memory -> share sheet. The plaintext PDF only
 /// touches disk as ShareService's short-lived temp file.
-Future<void> showPdfExportSheet(BuildContext context, DocumentDetail doc) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _PdfExportSheet(doc: doc),
-    );
+///
+/// With [print], the same options lead to the system print dialog instead
+/// (no password option: the PDF goes straight to the printer).
+Future<void> showPdfExportSheet(
+  BuildContext context,
+  DocumentDetail doc, {
+  bool print = false,
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => _PdfExportSheet(doc: doc, print: print),
+);
 
 class _PdfExportSheet extends ConsumerStatefulWidget {
-  const _PdfExportSheet({required this.doc});
+  const _PdfExportSheet({required this.doc, required this.print});
   final DocumentDetail doc;
+  final bool print;
 
   @override
   ConsumerState<_PdfExportSheet> createState() => _PdfExportSheetState();
 }
 
 class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
-  PdfExportOptions _options = const PdfExportOptions();
+  late PdfExportOptions _options = PdfExportOptions(
+    // Printing wants full resolution.
+    quality: widget.print ? PdfQuality.high : PdfQuality.balanced,
+  );
   String? _status; // non-null while working
   final _watermark = TextEditingController();
   final _password = TextEditingController();
@@ -99,23 +110,44 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
             annotations: [for (final p in doc.pages) p.annotations],
             _options.copyWith(
               watermark: () => mark.isEmpty ? null : mark,
-              password: () => _protect ? _password.text : null,
+              password: () => _protect && !widget.print ? _password.text : null,
             ),
           );
       for (final p in pages) {
         p.fillRange(0, p.length, 0);
       }
       if (!mounted) return;
-      setState(() => _status = 'Opening share sheet…');
-      await ref
-          .read(appLockProvider)
-          .whileSuspended(
-            () => ref
-                .read(shareServiceProvider)
-                .shareBytes(pdf, fileName: '${doc.title}.pdf', origin: origin),
-          );
+      if (widget.print) {
+        setState(() => _status = 'Opening print dialog…');
+        // Android shows the print dialog as a separate activity.
+        await ref
+            .read(appLockProvider)
+            .whileSuspended(
+              () => ref
+                  .read(printerProvider)
+                  .printPdf(pdf, jobName: doc.title, origin: origin),
+            );
+      } else {
+        setState(() => _status = 'Opening share sheet…');
+        await ref
+            .read(appLockProvider)
+            .whileSuspended(
+              () => ref
+                  .read(shareServiceProvider)
+                  .shareBytes(
+                    pdf,
+                    fileName: '${doc.title}.pdf',
+                    origin: origin,
+                  ),
+            );
+      }
       pdf.fillRange(0, pdf.length, 0);
       navigator.pop();
+    } on PrintUnavailableException {
+      if (mounted) setState(() => _status = null);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Printing is not available here.')),
+      );
     } on Exception catch (e) {
       SafeLogger.event('pdf_export_failed', errorType: e);
       if (mounted) setState(() => _status = null);
@@ -141,7 +173,10 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Share as PDF', style: theme.textTheme.titleLarge),
+            Text(
+              widget.print ? 'Print' : 'Share as PDF',
+              style: theme.textTheme.titleLarge,
+            ),
             Text(
               '${widget.doc.title} · ${pagesLabel(widget.doc.pages.length)}',
               style: theme.textTheme.bodyMedium,
@@ -212,15 +247,16 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
               ),
               onChanged: (_) => setState(() {}),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              secondary: const Icon(Icons.password),
-              title: const Text('Password protect'),
-              subtitle: const Text('AES-256; needed to open the PDF'),
-              value: _protect,
-              onChanged: busy ? null : (v) => setState(() => _protect = v),
-            ),
-            if (_protect)
+            if (!widget.print)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.password),
+                title: const Text('Password protect'),
+                subtitle: const Text('AES-256; needed to open the PDF'),
+                value: _protect,
+                onChanged: busy ? null : (v) => setState(() => _protect = v),
+              ),
+            if (_protect && !widget.print)
               TextField(
                 controller: _password,
                 enabled: !busy,
@@ -249,7 +285,10 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
               width: double.infinity,
               child: FilledButton.icon(
                 key: _shareButtonKey,
-                onPressed: busy || _watermarkError != null || !_passwordReady
+                onPressed:
+                    busy ||
+                        _watermarkError != null ||
+                        (!widget.print && !_passwordReady)
                     ? null
                     : _share,
                 icon: busy
@@ -257,8 +296,12 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.picture_as_pdf_outlined),
-                label: Text(_status ?? 'Share PDF'),
+                    : Icon(
+                        widget.print
+                            ? Icons.print_outlined
+                            : Icons.picture_as_pdf_outlined,
+                      ),
+                label: Text(_status ?? (widget.print ? 'Print' : 'Share PDF')),
               ),
             ),
           ],

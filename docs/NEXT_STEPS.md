@@ -38,6 +38,12 @@
 - [ ] Recycle bin: delete → Undo; restore; check entries older than 30 days disappear after a restart.
 - [ ] The database is now schema v4: install the previous build, add documents, upgrade, and check everything opens.
 
+## Iteration 6 follow-ups (import & print)
+- [ ] Import on devices: a multi-page bank-statement PDF, a scanned PDF, a password-protected PDF (Android 15+ and iOS; Android 14 should show the explanation), a rotated-page PDF, JPEG/PNG photos and an iPhone HEIC photo. Check the pages look sharp, are upright, and get OCR'd.
+- [ ] Time a 100-page PDF import on a low-end Android phone; lower `ImportService.pdfMaxSide` if it is too slow or the files too large.
+- [ ] Print to a real printer (AirPrint, Mopria / manufacturer plugin) and to "Save as PDF"; cancel from the dialog and check the app returns without locking.
+- [ ] iPad: check the print popover is anchored to the Print button.
+
 ## Apple
 - [ ] Apple Developer Program enrolment; register the App ID.
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.

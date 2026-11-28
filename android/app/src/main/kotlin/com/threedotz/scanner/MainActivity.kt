@@ -4,13 +4,26 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import android.net.Uri
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.pdf.LoadParams
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.PersistableBundle
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.provider.OpenableColumns
 import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
 import com.google.mlkit.vision.common.InputImage
@@ -19,7 +32,9 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -31,6 +46,12 @@ class MainActivity : FlutterFragmentActivity() {
     private var clearClipboard: Runnable? = null
     private val io = Executors.newSingleThreadExecutor()
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingPickMany: MethodChannel.Result? = null
+
+    // Open PDFs for import, by handle. Only touched on the `io` thread:
+    // PdfRenderer is not thread-safe.
+    private val pdfDocs = HashMap<Int, Pair<ParcelFileDescriptor, PdfRenderer>>()
+    private var nextPdfHandle = 1
 
     // System "open document" picker (Storage Access Framework): access to the
     // one chosen file only, no storage permission. Registered at construction
@@ -45,6 +66,17 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    // Several documents at once (PDFs/images to import), same privacy model.
+    private val openDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val result = pendingPickMany ?: return@registerForActivityResult
+        pendingPickMany = null
+        if (uris.isEmpty()) {
+            result.success(null)
+        } else {
+            copyAllToCache(uris, result)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Secure before the first frame, so no screenshot, screen recording or
         // recents thumbnail can capture document content during startup.
@@ -53,6 +85,13 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        io.execute {
+            for ((pfd, renderer) in pdfDocs.values) {
+                renderer.close()
+                pfd.close()
+            }
+            pdfDocs.clear()
+        }
         io.shutdown()
         recognizer.close()
         super.onDestroy()
@@ -114,16 +153,83 @@ class MainActivity : FlutterFragmentActivity() {
 
         // Dart: lib/core/files/file_picker.dart
         MethodChannel(messenger, FILES_CHANNEL).setMethodCallHandler { call, result ->
-            if (call.method != "pickFile") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            if (pendingPick != null) {
+            if (pendingPick != null || pendingPickMany != null) {
                 result.error("busy", "picker already open", null)
                 return@setMethodCallHandler
             }
-            pendingPick = result
-            openDocument.launch(arrayOf("*/*"))
+            when (call.method) {
+                "pickFile" -> {
+                    pendingPick = result
+                    openDocument.launch(arrayOf("*/*"))
+                }
+                "pickFiles" -> {
+                    val types = call.argument<List<String>>("mimeTypes") ?: listOf("*/*")
+                    pendingPickMany = result
+                    openDocuments.launch(types.toTypedArray())
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Dart: lib/features/import/pdf_renderer.dart
+        MethodChannel(messenger, PDF_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "open" -> {
+                    val path = call.argument<String>("path")
+                    val password = call.argument<String>("password")
+                    if (path == null) {
+                        result.error("open_failed", "no path", null)
+                        return@setMethodCallHandler
+                    }
+                    io.execute { openPdf(path, password, result) }
+                }
+                "render" -> {
+                    val handle = call.argument<Int>("handle") ?: -1
+                    val index = call.argument<Int>("index") ?: -1
+                    val maxSide = call.argument<Int>("maxSide") ?: 2000
+                    io.execute { renderPdfPage(handle, index, maxSide, result) }
+                }
+                "close" -> {
+                    val handle = call.argument<Int>("handle") ?: -1
+                    io.execute {
+                        pdfDocs.remove(handle)?.let { (pfd, renderer) ->
+                            renderer.close()
+                            pfd.close()
+                        }
+                        mainHandler.post { result.success(null) }
+                    }
+                }
+                "decodeImage" -> {
+                    val path = call.argument<String>("path")
+                    val maxSide = call.argument<Int>("maxSide") ?: 4000
+                    if (path == null) {
+                        result.error("decode_failed", "no path", null)
+                        return@setMethodCallHandler
+                    }
+                    io.execute { decodeImage(path, maxSide, result) }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Dart: lib/features/print/print_service.dart
+        MethodChannel(messenger, PRINT_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method != "printPdf") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val bytes = call.argument<ByteArray>("pdf")
+            val name = call.argument<String>("jobName") ?: "Document"
+            if (bytes == null) {
+                result.error("print_failed", "no data", null)
+                return@setMethodCallHandler
+            }
+            try {
+                val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                printManager.print(name, PdfBytesAdapter(bytes, name) { result.success(null) }, null)
+            } catch (e: Exception) {
+                result.error("print_failed", e.javaClass.simpleName, null)
+            }
         }
 
         // Dart: lib/core/security/sensitive_clipboard.dart
@@ -154,6 +260,123 @@ class MainActivity : FlutterFragmentActivity() {
                 mainHandler.post { result.error("pick_failed", e.javaClass.simpleName, null) }
             }
         }
+    }
+
+    /**
+     * Copies every picked document into the app's cache (off the main thread)
+     * and returns [{path, name}]. On failure, copies made so far are deleted.
+     */
+    private fun copyAllToCache(uris: List<Uri>, result: MethodChannel.Result) {
+        io.execute {
+            val copied = mutableListOf<File>()
+            try {
+                val dir = File(cacheDir, "picked").apply { mkdirs() }
+                val out = uris.map { uri ->
+                    val target = File(dir, UUID.randomUUID().toString())
+                    copied.add(target)
+                    contentResolver.openInputStream(uri).use { input ->
+                        requireNotNull(input) { "cannot open" }
+                        target.outputStream().use { input.copyTo(it) }
+                    }
+                    mapOf("path" to target.absolutePath, "name" to displayName(uri))
+                }
+                mainHandler.post { result.success(out) }
+            } catch (e: Exception) {
+                copied.forEach { it.delete() }
+                mainHandler.post { result.error("pick_failed", e.javaClass.simpleName, null) }
+            }
+        }
+    }
+
+    private fun displayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (e: Exception) {
+        null
+    }
+
+    // ---- PDF import (android.graphics.pdf: part of the OS, no PDFium copy) ----
+
+    private fun openPdf(path: String, password: String?, result: MethodChannel.Result) {
+        var pfd: ParcelFileDescriptor? = null
+        try {
+            pfd = ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+            val renderer = if (password != null && Build.VERSION.SDK_INT >= 35) {
+                PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
+            } else {
+                PdfRenderer(pfd)
+            }
+            val handle = nextPdfHandle++
+            pdfDocs[handle] = pfd to renderer
+            val count = renderer.pageCount
+            mainHandler.post { result.success(mapOf("handle" to handle, "pageCount" to count)) }
+        } catch (e: SecurityException) {
+            // Password-protected. Opening those needs LoadParams (Android 15+).
+            pfd?.close()
+            val code = when {
+                Build.VERSION.SDK_INT < 35 -> "password_unsupported"
+                password == null -> "password_required"
+                else -> "wrong_password"
+            }
+            mainHandler.post { result.error(code, null, null) }
+        } catch (e: Exception) {
+            pfd?.close()
+            mainHandler.post { result.error("open_failed", e.javaClass.simpleName, null) }
+        }
+    }
+
+    private fun renderPdfPage(handle: Int, index: Int, maxSide: Int, result: MethodChannel.Result) {
+        val renderer = pdfDocs[handle]?.second
+        if (renderer == null || index < 0 || index >= renderer.pageCount) {
+            mainHandler.post { result.error("render_failed", "bad page", null) }
+            return
+        }
+        try {
+            val jpeg = renderer.openPage(index).use { page ->
+                // page.width/height are in points (1/72 in).
+                val scale = maxSide.toFloat() / maxOf(page.width, page.height)
+                val w = maxOf(1, (page.width * scale).toInt())
+                val h = maxOf(1, (page.height * scale).toInt())
+                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(Color.WHITE) // transparent PDFs would turn black in JPEG
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                toJpeg(bitmap)
+            }
+            mainHandler.post { result.success(jpeg) }
+        } catch (e: Exception) {
+            mainHandler.post { result.error("render_failed", e.javaClass.simpleName, null) }
+        }
+    }
+
+    /** Image formats Dart's decoder can't read (e.g. HEIC), upright, as JPEG. */
+    private fun decodeImage(path: String, maxSide: Int, result: MethodChannel.Result) {
+        try {
+            val bitmap = if (Build.VERSION.SDK_INT >= 28) {
+                // ImageDecoder applies the EXIF orientation itself.
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(path))) { decoder, info, _ ->
+                    val s = info.size
+                    val scale = minOf(1f, maxSide.toFloat() / maxOf(s.width, s.height))
+                    decoder.setTargetSize(
+                        maxOf(1, (s.width * scale).toInt()),
+                        maxOf(1, (s.height * scale).toInt()),
+                    )
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            } else {
+                BitmapFactory.decodeFile(path) ?: throw IllegalArgumentException("undecodable")
+            }
+            val jpeg = toJpeg(bitmap)
+            mainHandler.post { result.success(jpeg) }
+        } catch (e: Exception) {
+            mainHandler.post { result.error("decode_failed", e.javaClass.simpleName, null) }
+        }
+    }
+
+    private fun toJpeg(bitmap: Bitmap): ByteArray {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        bitmap.recycle()
+        return out.toByteArray()
     }
 
     private fun copySensitive(text: String, clearAfterSeconds: Int) {
@@ -192,5 +415,58 @@ class MainActivity : FlutterFragmentActivity() {
         const val OCR_CHANNEL = "com.threedotz.scanner/ocr"
         const val CLIPBOARD_CHANNEL = "com.threedotz.scanner/clipboard"
         const val FILES_CHANNEL = "com.threedotz.scanner/files"
+        const val PDF_CHANNEL = "com.threedotz.scanner/pdf"
+        const val PRINT_CHANNEL = "com.threedotz.scanner/print"
+    }
+}
+
+/**
+ * Hands an in-memory PDF to the Android print framework. The bytes are only
+ * written to the descriptor the print spooler provides (no file of ours), and
+ * zeroed when the print dialog closes. [done] is called exactly once then.
+ */
+private class PdfBytesAdapter(
+    private val pdf: ByteArray,
+    private val name: String,
+    private val done: () -> Unit,
+) : PrintDocumentAdapter() {
+    override fun onLayout(
+        oldAttributes: PrintAttributes?,
+        newAttributes: PrintAttributes,
+        cancellationSignal: CancellationSignal,
+        callback: LayoutResultCallback,
+        extras: Bundle?,
+    ) {
+        if (cancellationSignal.isCanceled) {
+            callback.onLayoutCancelled()
+            return
+        }
+        val info = PrintDocumentInfo.Builder(name)
+            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+            .build()
+        callback.onLayoutFinished(info, oldAttributes == null)
+    }
+
+    override fun onWrite(
+        pages: Array<out PageRange>,
+        destination: ParcelFileDescriptor,
+        cancellationSignal: CancellationSignal,
+        callback: WriteResultCallback,
+    ) {
+        try {
+            FileOutputStream(destination.fileDescriptor).use { it.write(pdf) }
+            if (cancellationSignal.isCanceled) {
+                callback.onWriteCancelled()
+            } else {
+                callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+            }
+        } catch (e: Exception) {
+            callback.onWriteFailed(e.javaClass.simpleName)
+        }
+    }
+
+    override fun onFinish() {
+        pdf.fill(0)
+        done()
     }
 }

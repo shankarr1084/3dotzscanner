@@ -6,6 +6,7 @@ import '../../app/providers.dart';
 import '../../core/ui/encrypted_image.dart';
 import '../../core/ui/formatting.dart';
 import '../../data/document_store.dart';
+import '../import/import_actions.dart';
 import '../scan/scan_actions.dart';
 import 'document_actions.dart';
 
@@ -87,6 +88,16 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     }
   }
 
+  Future<void> _importFiles() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await importFromFiles(context, ref);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _closeSearch() {
     _searchController.clear();
     ref.read(documentSearchProvider.notifier).set('');
@@ -134,7 +145,11 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
         ),
         floatingActionButton: selecting
             ? null
-            : _ScanButtons(busy: _busy, onScan: _scan),
+            : _ScanButtons(
+                busy: _busy,
+                onScan: _scan,
+                onImportFiles: _importFiles,
+              ),
       ),
     );
   }
@@ -270,16 +285,28 @@ class _TagFilterBar extends ConsumerWidget {
 }
 
 class _ScanButtons extends StatelessWidget {
-  const _ScanButtons({required this.busy, required this.onScan});
+  const _ScanButtons({
+    required this.busy,
+    required this.onScan,
+    required this.onImportFiles,
+  });
 
   final bool busy;
   final void Function(ScanSource) onScan;
+  final VoidCallback onImportFiles;
 
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.end,
     children: [
+      FloatingActionButton.small(
+        heroTag: 'importFiles',
+        tooltip: 'Import PDF or image files',
+        onPressed: busy ? null : onImportFiles,
+        child: const Icon(Icons.upload_file_outlined),
+      ),
+      const SizedBox(height: 12),
       FloatingActionButton.small(
         heroTag: 'import',
         tooltip: 'Import from photos',
@@ -362,7 +389,7 @@ class _DocumentGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GridView.builder(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 160),
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 220),
     gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
       maxCrossAxisExtent: 220,
       mainAxisSpacing: 12,
