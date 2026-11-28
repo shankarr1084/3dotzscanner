@@ -81,4 +81,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     // On-device OCR, Latin script, model bundled in the APK (no download).
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // QR/barcode scanning: Google code scanner. The scanner UI and model run
+    // inside Google Play services, so the app needs no camera permission
+    // for it and bundles no model.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

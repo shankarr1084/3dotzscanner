@@ -46,6 +46,12 @@ class DocumentRepository {
     if (await f.exists()) await f.delete();
   }
 
+  /// Size of the encrypted blob on disk, in bytes (0 if missing).
+  Future<int> sizeOf(String id) async {
+    final f = _file(id);
+    return await f.exists() ? f.length() : 0;
+  }
+
   Future<List<String>> listIds() async {
     final ids = <String>[];
     if (!await _root.exists()) return ids;

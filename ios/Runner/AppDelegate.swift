@@ -1,8 +1,10 @@
+import AVFoundation
 import Flutter
 import PDFKit
 import UIKit
 import UniformTypeIdentifiers
 import Vision
+import VisionKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -12,6 +14,8 @@ import Vision
   private var filesChannel: FlutterMethodChannel?
   private var pdfChannel: FlutterMethodChannel?
   private var printChannel: FlutterMethodChannel?
+  private var qrChannel: FlutterMethodChannel?
+  private let qrScanner = QrScanner()
   private let filePicker = FilePicker()
   private let pdfImporter = PdfImporter()
 
@@ -141,6 +145,30 @@ import Vision
         origin: args["origin"] as? [Double], result: result)
     }
     printChannel = printing
+
+    // Dart: lib/features/qr/qr_scanner.dart
+    let qr = FlutterMethodChannel(name: "com.threedotz.scanner/qr", binaryMessenger: messenger)
+    qr.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "scan":
+        self?.qrScanner.scan(result: result)
+      case "open":
+        guard let args = call.arguments as? [String: Any],
+          let string = args["url"] as? String, let url = URL(string: string),
+          let scheme = url.scheme?.lowercased(),
+          ["http", "https", "mailto", "tel", "sms"].contains(scheme)
+        else {
+          result(FlutterError(code: "bad_url", message: nil, details: nil))
+          return
+        }
+        UIApplication.shared.open(url) { ok in
+          result(ok ? nil : FlutterError(code: "no_app", message: nil, details: nil))
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    qrChannel = qr
   }
 
   /// Encrypted pages and the index live under Application Support
@@ -290,6 +318,118 @@ final class PdfImporter {
       image.draw(in: CGRect(origin: .zero, size: size))
     }
     return rendered.jpegData(compressionQuality: 0.92)
+  }
+}
+
+/// Live QR/barcode scanning with VisionKit's DataScannerViewController
+/// (iOS 16+, A12 chip or newer): Apple's own camera UI, on device. Replies
+/// with the first code recognised, or nil if the user cancels.
+final class QrScanner: NSObject, UIAdaptivePresentationControllerDelegate {
+  private var pending: FlutterResult?
+  private weak var presented: UIViewController?
+  private var delegateBox: AnyObject?  // DataScannerViewControllerDelegate (iOS 16+)
+
+  func scan(result: @escaping FlutterResult) {
+    guard pending == nil else {
+      result(FlutterError(code: "busy", message: nil, details: nil))
+      return
+    }
+    guard #available(iOS 16.0, *), DataScannerViewController.isSupported else {
+      result(FlutterError(code: "unsupported", message: nil, details: nil))
+      return
+    }
+    pending = result
+    AVCaptureDevice.requestAccess(for: .video) { granted in
+      DispatchQueue.main.async {
+        guard granted, DataScannerViewController.isAvailable else {
+          self.finish(FlutterError(code: "unavailable", message: nil, details: nil))
+          return
+        }
+        self.present()
+      }
+    }
+  }
+
+  @available(iOS 16.0, *)
+  private func present() {
+    guard let top = topViewController() else {
+      finish(FlutterError(code: "scan_failed", message: "no window", details: nil))
+      return
+    }
+    let scanner = DataScannerViewController(
+      recognizedDataTypes: [.barcode()],
+      qualityLevel: .balanced,
+      recognizesMultipleItems: false,
+      isHighFrameRateTrackingEnabled: false,
+      isPinchToZoomEnabled: true,
+      isGuidanceEnabled: true,
+      isHighlightingEnabled: true)
+    let delegate = ScannerDelegate { [weak self] value, format in
+      self?.finish(["value": value, "format": format])
+    }
+    delegateBox = delegate
+    scanner.delegate = delegate
+    scanner.navigationItem.title = "Scan QR code"
+    scanner.navigationItem.leftBarButtonItem = UIBarButtonItem(
+      systemItem: .cancel,
+      primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
+    let nav = UINavigationController(rootViewController: scanner)
+    nav.presentationController?.delegate = self
+    presented = nav
+    top.present(nav, animated: true) {
+      do {
+        try scanner.startScanning()
+      } catch {
+        self.finish(FlutterError(code: "scan_failed", message: nil, details: nil))
+      }
+    }
+  }
+
+  /// Swiped down to dismiss.
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    finish(nil)
+  }
+
+  private func finish(_ value: Any?) {
+    guard let result = pending else { return }
+    pending = nil
+    if #available(iOS 16.0, *),
+      let scanner = (presented as? UINavigationController)?.viewControllers.first
+        as? DataScannerViewController
+    {
+      scanner.stopScanning()
+    }
+    delegateBox = nil
+    if let vc = presented, vc.presentingViewController != nil {
+      vc.dismiss(animated: true) { result(value) }
+    } else {
+      result(value)
+    }
+    presented = nil
+  }
+}
+
+@available(iOS 16.0, *)
+private final class ScannerDelegate: NSObject, DataScannerViewControllerDelegate {
+  private let onCode: (String, String) -> Void
+  private var done = false
+
+  init(onCode: @escaping (String, String) -> Void) { self.onCode = onCode }
+
+  func dataScanner(
+    _ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
+    allItems: [RecognizedItem]
+  ) {
+    guard !done else { return }
+    for item in addedItems {
+      if case .barcode(let barcode) = item, let value = barcode.payloadStringValue {
+        done = true
+        let raw = barcode.observation.symbology.rawValue
+        let format = raw.replacingOccurrences(of: "VNBarcodeSymbology", with: "")
+        onCode(value, format)
+        return
+      }
+    }
   }
 }
 

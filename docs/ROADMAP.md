@@ -51,8 +51,6 @@ Implemented (not yet tested on a device):
 Still missing compared with CamScanner (deliberately deferred):
 | Feature | Why deferred / what it needs |
 |---|---|
-| QR / barcode scanning | `google_mlkit_barcode_scanning` (ADR library map); needs device testing. |
-| Compress a document in place | Export presets only affect the shared PDF. |
 | PDF → Word/Excel, translation, cloud sync | Need server-side or large on-device models; conflict with the no-network design. |
 | Book mode (split a two-page spread) | Could reuse the crop pipeline; low priority. |
 
@@ -65,6 +63,14 @@ Implemented (unit-tested; native code compiled but not yet run on a device):
   - Limit of 500 pages per import; cancel at any time; on failure or cancel, pages saved so far are deleted. Picked copies are deleted afterwards and purged at startup.
   - Imported pages are recognised by OCR like scans; the original PDF's text layer is not reused.
 - **Print** (share menu → Print): same options as PDF export (page size, quality, watermark, ID-card layout; no password). The PDF is handed to the print framework in memory (`PrintManager` / `UIPrintInteractionController`) via `com.threedotz.scanner/print`; the app writes no plaintext file.
+
+## Iteration 7: QR codes and compression
+Implemented (unit/widget-tested; native code compiled but not yet run on a device):
+- **QR / barcode scanning** (home → QR button): the platform's own live scanner, via the app's `com.threedotz.scanner/qr` channel.
+  - Android: Google code scanner (`play-services-code-scanner`). Its camera UI and model run inside Google Play services, so the app needs no extra permission and bundles no model; the module is requested at install time (`barcode_ui` meta-data).
+  - iOS: VisionKit `DataScannerViewController` (iOS 16+ with an A12 chip or newer; older devices get an explanation). ML Kit wasn't used on iOS for the same reason as for OCR (CocoaPods-only; the SPM repackaging includes telemetry).
+  - The result is recognised as a link, Wi-Fi network, email, phone number, SMS, location, contact (vCard/MECARD) or text, with matching actions (open, call, write email/message, open in maps, copy password/text). Links show their host and a phishing warning; only http(s), mailto, tel, sms and geo can be handed to other apps. Copying uses the sensitive clipboard. Nothing is stored (no scan history).
+- **Compress document** (document menu → Compress): re-encodes every page in place, *Medium* (≈180 dpi, JPEG 72) or *Strong* (≈140 dpi, JPEG 58), and reports the size before/after. Pages that wouldn't shrink by 5 % are left alone. Annotations, recognised text and its positions are kept (the aspect ratio doesn't change). Not reversible; the sheet suggests *Duplicate* first.
 
 ## Recommended new features (privacy-first differentiators)
 | Feature | Why |

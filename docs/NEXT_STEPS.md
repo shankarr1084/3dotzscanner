@@ -44,6 +44,11 @@
 - [ ] Print to a real printer (AirPrint, Mopria / manufacturer plugin) and to "Save as PDF"; cancel from the dialog and check the app returns without locking.
 - [ ] iPad: check the print popover is anchored to the Print button.
 
+## Iteration 7 follow-ups (QR & compress)
+- [ ] QR on devices: a URL, a Wi-Fi code, a vCard and an EAN barcode on Android (first use right after install: is the Play services module ready?) and iOS 16+; check an iOS 15 / pre-A12 device shows the "needs iOS 16" message.
+- [ ] Check `play-services-code-scanner` doesn't bring back INTERNET in the merged release manifest (the release workflow check should catch it).
+- [ ] Compress a 20-page scan on a low-end Android phone: time it, and check text and annotations still line up in the viewer and in an exported PDF.
+
 ## Apple
 - [ ] Apple Developer Program enrolment; register the App ID.
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.

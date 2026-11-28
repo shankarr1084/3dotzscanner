@@ -89,6 +89,18 @@ class DocumentDetail {
   final bool inTrash;
 }
 
+class CompressResult {
+  const CompressResult({
+    required this.before,
+    required this.after,
+    required this.pagesChanged,
+  });
+
+  /// Encrypted bytes on disk, before and after.
+  final int before, after;
+  final int pagesChanged;
+}
+
 /// Documents = encrypted page blobs ([DocumentRepository]) + the encrypted
 /// index ([AppDatabase]). Every blob this class creates is referenced from
 /// the index; [sweepOrphans] removes blobs left behind by a crash.
@@ -425,11 +437,15 @@ class DocumentStore {
   /// position. Text is recognised again, so redacted words leave the search
   /// index. Annotations are dropped unless [keepAnnotations] (they are
   /// positioned relative to the old image). The old blobs are deleted.
+  ///
+  /// With [keepText] (the image was only resized, e.g. compressed), the
+  /// recognised text and its positions are kept instead of re-running OCR.
   Future<void> replacePage(
     String documentId,
     String oldPageId,
     String newPageId, {
     bool keepAnnotations = false,
+    bool keepText = false,
   }) async {
     final thumbs = await _thumbnailsFor([newPageId]);
     PageRow? old;
@@ -442,6 +458,13 @@ class DocumentStore {
         if (page == null || page.documentId != documentId) {
           throw StateError('page not in document');
         }
+        final text = keepText ? await readPageText(oldPageId) : null;
+        // Keep the OCR state only if there is something consistent to keep.
+        final status = !keepText
+            ? OcrStatus.pending.index
+            : page.ocrStatus == OcrStatus.done.index && text == null
+            ? OcrStatus.pending.index
+            : page.ocrStatus;
         // Deleting the row also removes its text from page_text (trigger).
         await (_db.delete(
           _db.pages,
@@ -455,8 +478,19 @@ class DocumentStore {
                 position: page.position,
                 thumbnailId: Value(thumbs.single),
                 annotations: Value(keepAnnotations ? page.annotations : null),
+                ocrStatus: Value(status),
+                ocrLines: Value(
+                  status == OcrStatus.pending.index ? null : page.ocrLines,
+                ),
               ),
             );
+        if (text != null && status == OcrStatus.done.index) {
+          await _db.customStatement(
+            'INSERT INTO page_text (body, page_id, document_id) '
+            'VALUES (?, ?, ?)',
+            [text, newPageId, documentId],
+          );
+        }
         await _touch(documentId);
       });
     } catch (_) {
@@ -464,6 +498,64 @@ class DocumentStore {
       rethrow;
     }
     await _deleteBlobs([oldPageId, ?old?.thumbnailId]);
+  }
+
+  /// Encrypted size on disk of document [id]: pages and thumbnails.
+  Future<int> documentSize(String id) async {
+    var total = 0;
+    for (final p in await _pagesOf(id)) {
+      total += await _blobs.sizeOf(p.id);
+      if (p.thumbnailId case final t?) total += await _blobs.sizeOf(t);
+    }
+    return total;
+  }
+
+  /// Re-encodes every page of document [id] smaller ([level]), in place.
+  /// Pages that wouldn't shrink by at least 5 % are left alone. Annotations
+  /// and recognised text are kept (same aspect ratio). Not reversible.
+  Future<CompressResult> compress(
+    String id,
+    PageCompression level, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final before = await documentSize(id);
+    final pages = await _pagesOf(id);
+    var changed = 0;
+    for (final (i, p) in pages.indexed) {
+      onProgress?.call(i, pages.length);
+      final original = await _blobs.read(p.id);
+      Uint8List? smaller;
+      try {
+        smaller = await _ops.compress(original, level);
+        if (smaller.length < original.length * 0.95) {
+          final newPage = await _blobs.save(smaller);
+          try {
+            await replacePage(
+              id,
+              p.id,
+              newPage,
+              keepAnnotations: true,
+              keepText: true,
+            );
+          } catch (_) {
+            await _deleteBlobs([newPage]);
+            rethrow;
+          }
+          changed++;
+        }
+      } on ImageDecodeException {
+        // An undecodable page stays as it is.
+      } finally {
+        original.fillRange(0, original.length, 0);
+        smaller?.fillRange(0, smaller.length, 0);
+      }
+    }
+    onProgress?.call(pages.length, pages.length);
+    return CompressResult(
+      before: before,
+      after: await documentSize(id),
+      pagesChanged: changed,
+    );
   }
 
   /// Queues [pageId] for text recognition again (e.g. after a failure).

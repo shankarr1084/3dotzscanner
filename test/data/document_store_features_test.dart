@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:scanner/core/imaging/image_ops.dart';
 import 'package:scanner/data/annotations.dart';
 import 'package:scanner/data/db/app_database.dart';
 import 'package:scanner/data/db/open_database.dart';
@@ -273,6 +274,77 @@ void main() {
       final p = (await store.watch(single).first)!.pages.single.id;
       await store.saveOcr(p, ocr('only'));
       expect(await store.readDocumentText(single), 'only\n');
+    });
+  });
+
+  group('compress', () {
+    /// A big, detailed page (noise compresses badly, like real scans).
+    Uint8List bigPage(int w, int h) {
+      final image = img.Image(width: w, height: h);
+      var seed = 7;
+      for (final p in image) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        final v = seed % 256;
+        p.setRgb(v, (v * 3) % 256, 255 - v);
+      }
+      return img.encodeJpg(image, quality: 95);
+    }
+
+    test('shrinks big pages in place, keeping text and annotations', () async {
+      final big = await blobs.save(bigPage(2600, 1800));
+      final small = await blobs.save(jpeg(1)); // 40x60: nothing to gain
+      final id = await store.create([big, small], title: 'Statement');
+      await store.saveOcr(big, ocr('account 1234'));
+      await store.saveAnnotations(big, [
+        const TextNote(
+          position: NPoint(0.3, 0.3),
+          text: 'ok',
+          color: InkColor.red,
+          size: 0.03,
+        ),
+      ]);
+      final progress = <(int, int)>[];
+
+      final r = await store.compress(
+        id,
+        PageCompression.strong,
+        onProgress: (d, t) => progress.add((d, t)),
+      );
+
+      expect(r.pagesChanged, 1);
+      expect(r.after, lessThan(r.before));
+      expect(progress.last, (2, 2));
+      final doc = (await store.watch(id).first)!;
+      final page = doc.pages.first;
+      expect(page.id, isNot(big));
+      expect(doc.pages[1].id, small);
+      final decoded = img.decodeJpg(await store.readPage(page.id))!;
+      expect(decoded.width, PageCompression.strong.maxSide);
+      expect(decoded.height, (1800 * 1600 / 2600).round());
+      expect(page.ocrStatus, OcrStatus.done);
+      expect(await store.readPageText(page.id), 'account 1234');
+      expect(await store.readOcrLines(page.id), hasLength(1));
+      expect(page.annotations, hasLength(1));
+      expect((await store.watchAll(query: 'account').first).single.id, id);
+      expect(await blobs.listIds(), isNot(contains(big)));
+      expect(await store.documentSize(id), r.after);
+    });
+
+    test('running it again changes nothing', () async {
+      final id = await store.create([await blobs.save(bigPage(2600, 1800))]);
+      await store.compress(id, PageCompression.medium);
+      final again = await store.compress(id, PageCompression.medium);
+      expect(again.pagesChanged, 0);
+      expect(again.after, again.before);
+    });
+
+    test('pending OCR stays pending', () async {
+      final id = await store.create([await blobs.save(bigPage(2400, 1600))]);
+      await store.compress(id, PageCompression.medium);
+      expect(
+        (await store.watch(id).first)!.pages.single.ocrStatus,
+        OcrStatus.pending,
+      );
     });
   });
 }

@@ -26,6 +26,7 @@ Build with **Flutter (Dart)**, one codebase for iOS and Android.
 | PLATFORM: leakage | FLAG_SECURE; iOS app-switcher and screen-recording cover; KEK dropped from memory on background; `SafeLogger` only. | `secure_window.dart`, `lifecycle_guard.dart` |
 | PLATFORM: sharing | Decrypt into a random folder in the cache directory and delete in `finally`. Android `share_plus` keeps its own copy in `cache/share_plus/`; that copy is purged on resume (if no share is in flight), after a 2-minute timer, and at startup. | `share_service.dart` |
 | PLATFORM: import / print | Imported PDFs are rendered by the OS (`PdfRenderer`, PDFKit), not a bundled engine; pages are encrypted as they are rendered, images lose EXIF/GPS, and the picker's private copies are deleted after use and at startup. Printing hands the PDF to the OS print framework in memory; the spooler/printer copy is outside our control, like a share target. | `features/import/`, `features/print/`, `MainActivity.kt`, `AppDelegate.swift` |
+| PLATFORM: QR codes | Scanned with the OS/Play services scanner UI; parsed locally; never stored. Links are shown with their host and opened in another app only on tap, limited to http(s)/mailto/tel/sms/geo. | `features/qr/` |
 | PRIVACY | No analytics or telemetry SDKs. `PrivacyInfo.xcprivacy` declares nothing collected. OCR runs on device. | `ios/Runner/PrivacyInfo.xcprivacy`, `DATA_SAFETY.md` |
 
 ### Planned upgrade: hardware-backed key wrapping (recommended before launch)
@@ -46,7 +47,7 @@ The file format already allows variable-length wrapped keys. Existing files can 
 | PDF render/split | `pdfrx` | PDFium-based and actively maintained. |
 | PDF password / annotate | `syncfusion_flutter_pdf` | AES-256 PDF encryption. Needs a community licence (free under the revenue cap) or a commercial one. |
 | OCR | `google_mlkit_text_recognition` (bundled model) / Apple Vision | Both on device. On iOS, consider the Vision document-recognition API via Pigeon for better layout. |
-| Barcodes/QR (optional) | `google_mlkit_barcode_scanning` | On device. |
+| Barcodes/QR | Google code scanner (`play-services-code-scanner`) on Android, VisionKit `DataScannerViewController` on iOS | On device; both bring their own camera UI. Chosen over `google_mlkit_barcode_scanning` (CocoaPods-only on iOS). |
 | Index DB | `drift` + SQLCipher | Encrypted index, plus FTS5 full-text search over OCR text. The DB key is derived through the KEK. |
 | State / DI | `flutter_riverpod` 3.x | Replaces the `AppServices` composition root. |
 | Navigation | `go_router` | |

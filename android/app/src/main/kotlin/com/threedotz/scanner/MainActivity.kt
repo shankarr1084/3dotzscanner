@@ -1,9 +1,11 @@
 package com.threedotz.scanner
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -26,6 +28,10 @@ import android.print.PrintManager
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -212,6 +218,28 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        // Dart: lib/features/qr/qr_scanner.dart
+        MethodChannel(messenger, QR_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "scan" -> scanCode(result)
+                "open" -> {
+                    val url = call.argument<String>("url")
+                    val uri = url?.let { Uri.parse(it) }
+                    if (uri == null || uri.scheme?.lowercase() !in OPENABLE_SCHEMES) {
+                        result.error("bad_url", null, null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        result.success(null)
+                    } catch (e: ActivityNotFoundException) {
+                        result.error("no_app", null, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         // Dart: lib/features/print/print_service.dart
         MethodChannel(messenger, PRINT_CHANNEL).setMethodCallHandler { call, result ->
             if (call.method != "printPdf") {
@@ -348,6 +376,58 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /** Google code scanner: its own camera UI, no camera permission needed. */
+    private fun scanCode(result: MethodChannel.Result) {
+        var replied = false
+        fun reply(block: () -> Unit) {
+            if (!replied) {
+                replied = true
+                block()
+            }
+        }
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { barcode ->
+                reply {
+                    result.success(
+                        mapOf(
+                            "value" to (barcode.rawValue ?: ""),
+                            "format" to barcodeFormatName(barcode.format),
+                        ),
+                    )
+                }
+            }
+            .addOnCanceledListener { reply { result.success(null) } }
+            .addOnFailureListener { e ->
+                val code = if (e is MlKitException && e.errorCode == MlKitException.UNAVAILABLE) {
+                    "unavailable" // module still downloading in Play services
+                } else {
+                    "scan_failed"
+                }
+                reply { result.error(code, e.javaClass.simpleName, null) }
+            }
+    }
+
+    private fun barcodeFormatName(format: Int): String = when (format) {
+        Barcode.FORMAT_QR_CODE -> "QR"
+        Barcode.FORMAT_AZTEC -> "Aztec"
+        Barcode.FORMAT_DATA_MATRIX -> "DataMatrix"
+        Barcode.FORMAT_PDF417 -> "PDF417"
+        Barcode.FORMAT_EAN_13 -> "EAN-13"
+        Barcode.FORMAT_EAN_8 -> "EAN-8"
+        Barcode.FORMAT_UPC_A -> "UPC-A"
+        Barcode.FORMAT_UPC_E -> "UPC-E"
+        Barcode.FORMAT_CODE_128 -> "Code 128"
+        Barcode.FORMAT_CODE_39 -> "Code 39"
+        Barcode.FORMAT_CODE_93 -> "Code 93"
+        Barcode.FORMAT_CODABAR -> "Codabar"
+        Barcode.FORMAT_ITF -> "ITF"
+        else -> ""
+    }
+
     /** Image formats Dart's decoder can't read (e.g. HEIC), upright, as JPEG. */
     private fun decodeImage(path: String, maxSide: Int, result: MethodChannel.Result) {
         try {
@@ -417,6 +497,10 @@ class MainActivity : FlutterFragmentActivity() {
         const val FILES_CHANNEL = "com.threedotz.scanner/files"
         const val PDF_CHANNEL = "com.threedotz.scanner/pdf"
         const val PRINT_CHANNEL = "com.threedotz.scanner/print"
+        const val QR_CHANNEL = "com.threedotz.scanner/qr"
+
+        /** Links a scanned code may open in another app. */
+        val OPENABLE_SCHEMES = setOf("http", "https", "mailto", "tel", "sms", "geo")
     }
 }
 

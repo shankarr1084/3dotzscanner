@@ -6,6 +6,35 @@ import 'package:image/image.dart' as img;
 
 enum PageFilter { original, greyscale, blackWhite, magicColour }
 
+/// How hard "Compress document" shrinks stored pages (in place; the
+/// original resolution is not kept).
+enum PageCompression {
+  medium(
+    'Medium',
+    'About 180 dpi. Still sharp on screen and for most printing.',
+    maxSide: 2100,
+    quality: 72,
+  ),
+  strong(
+    'Strong',
+    'About 140 dpi. Smallest; fine for reading and email.',
+    maxSide: 1600,
+    quality: 58,
+  );
+
+  const PageCompression(
+    this.label,
+    this.description, {
+    required this.maxSide,
+    required this.quality,
+  });
+
+  final String label;
+  final String description;
+  final int maxSide;
+  final int quality;
+}
+
 /// Crop rectangle in normalised coordinates (0..1) of the *rotated* image.
 class NormalizedRect {
   const NormalizedRect(this.left, this.top, this.right, this.bottom)
@@ -138,6 +167,15 @@ class ImageOps {
     Uint8List bytes, {
     int quality = jpegQuality,
   }) => Isolate.run(() => _encode(_decode(bytes), quality: quality));
+
+  /// Re-encodes a stored page smaller: longest side at most
+  /// [PageCompression.maxSide], JPEG at its quality. Same aspect ratio, so
+  /// annotations and text positions (normalised) still line up.
+  Future<Uint8List> compress(Uint8List jpeg, PageCompression level) =>
+      Isolate.run(
+        () =>
+            _encode(_fit(_decode(jpeg), level.maxSide), quality: level.quality),
+      );
 
   /// Strips metadata, bakes in the orientation and shrinks the image so its
   /// longest side is at most [maxSide] (imported photos can be 50 MP+).

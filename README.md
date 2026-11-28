@@ -46,7 +46,7 @@ lib/
     ├── scan/                      # ScanFlow, cunning_document_scanner adapter, scan actions
     ├── editor/                    # page editor: crop, rotate, filters, brightness/contrast, redaction
     ├── annotate/                  # annotate & sign: editor, painter, signature pad
-    ├── documents/                 # list (sort, tag filter, multi-select), detail, reorder, page viewer, recycle bin
+    ├── documents/                 # list (sort, tag filter, multi-select), detail, reorder, page viewer, recycle bin, compress
     ├── lock/                      # app lock (local_auth) + lock screen
     ├── settings/                  # settings screen
     ├── share/share_service.dart   # Decrypt -> share sheet -> cleanup
@@ -55,6 +55,7 @@ lib/
     ├── pdf/                       # PDF builder, export sheet, AES-256, annotation flattening
     ├── import/                    # import PDFs/images from Files (OS PDF renderer via method channel)
     ├── print/                     # system print dialog for an in-memory PDF
+    ├── qr/                        # QR/barcode scanning (native scanners), content parser, result sheet
     └── ocr/                       # OCR engine (native channel), background indexer, text sheet
 test/                              # mirrors lib/; helpers/memory_key_store.dart
 ios/Runner/PrivacyInfo.xcprivacy   # Apple privacy manifest

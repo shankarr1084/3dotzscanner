@@ -11,6 +11,7 @@ import '../features/backup/backup_service.dart';
 import '../features/import/import_backend.dart';
 import '../features/import/import_service.dart';
 import '../features/print/print_service.dart';
+import '../features/qr/qr_scanner.dart';
 import '../features/scan/scan_flow.dart';
 import '../features/share/share_service.dart';
 
@@ -38,6 +39,9 @@ final importServiceProvider = Provider<ImportService>(
   ),
 );
 final printerProvider = Provider<Printer>((ref) => const PlatformPrinter());
+final qrScannerProvider = Provider<QrScanner>(
+  (ref) => const PlatformQrScanner(),
+);
 
 /// Erases everything (master key first) and restarts with an empty app.
 final eraseAllDataProvider = Provider<Future<void> Function()>(

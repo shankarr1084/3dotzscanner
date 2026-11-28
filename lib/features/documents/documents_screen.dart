@@ -7,6 +7,7 @@ import '../../core/ui/encrypted_image.dart';
 import '../../core/ui/formatting.dart';
 import '../../data/document_store.dart';
 import '../import/import_actions.dart';
+import '../qr/qr_actions.dart';
 import '../scan/scan_actions.dart';
 import 'document_actions.dart';
 
@@ -178,6 +179,11 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
           tooltip: 'Search',
           icon: const Icon(Icons.search),
           onPressed: () => setState(() => _searching = true),
+        ),
+        IconButton(
+          tooltip: 'Scan QR code',
+          icon: const Icon(Icons.qr_code_scanner),
+          onPressed: () => scanQrCode(context, ref),
         ),
         PopupMenuButton<DocumentSort>(
           tooltip: 'Sort',

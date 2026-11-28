@@ -11,6 +11,7 @@ import '../../data/document_store.dart';
 import '../import/import_actions.dart';
 import '../pdf/pdf_export_sheet.dart';
 import '../scan/scan_actions.dart';
+import 'compress_sheet.dart';
 import 'document_actions.dart';
 
 enum _ShareAs { pdf, images, text, print }
@@ -23,6 +24,7 @@ enum _Menu {
   addFromPhotos,
   addFromFiles,
   duplicate,
+  compress,
   copyText,
   delete,
 }
@@ -104,6 +106,8 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
         } finally {
           if (mounted) setState(() => _busy = false);
         }
+      case _Menu.compress:
+        await showCompressSheet(context, doc);
       case _Menu.copyText:
         await copyDocumentText(context, ref, doc);
       case _Menu.delete:
@@ -381,6 +385,7 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
             child: Text('Add pages from files (PDF, images)'),
           ),
           const PopupMenuItem(value: _Menu.duplicate, child: Text('Duplicate')),
+          const PopupMenuItem(value: _Menu.compress, child: Text('Compress')),
           const PopupMenuItem(
             value: _Menu.copyText,
             child: Text('Copy all text'),
