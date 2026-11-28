@@ -21,16 +21,32 @@ Future<void> importFromFiles(
   WidgetRef ref, {
   String? intoDocumentId,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
-  final router = GoRouter.of(context);
   final picked = await ref
       .read(appLockProvider)
       .whileSuspended(
         () => const FilePicker().pickFiles(mimeTypes: importMimeTypes),
       );
   if (picked == null) return;
+  if (!context.mounted) {
+    await FilePicker.deleteQuietly(picked.map((p) => p.file));
+    return;
+  }
+  await importPicked(context, ref, picked, intoDocumentId: intoDocumentId);
+}
+
+/// Imports files the user picked or another app shared, then deletes them.
+/// With [intoDocumentId], pages are appended there, and that document is
+/// opened only if [openDocument] (the caller isn't already showing it).
+Future<void> importPicked(
+  BuildContext context,
+  WidgetRef ref,
+  List<PickedFile> picked, {
+  String? intoDocumentId,
+  bool openDocument = false,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final router = GoRouter.of(context);
   try {
-    if (!context.mounted) return;
     final sources = [
       for (final p in picked) ImportSource(p.file, name: p.name),
     ];
@@ -61,6 +77,7 @@ Future<void> importFromFiles(
           ),
         ),
       );
+      if (openDocument) unawaited(router.push('/doc/$intoDocumentId'));
     } else {
       final id = await store.create(pages, title: sources.first.title);
       unawaited(router.push('/doc/$id'));

@@ -6,6 +6,8 @@ import 'package:image/image.dart' as img;
 import 'package:scanner/data/annotations.dart';
 import 'package:scanner/data/ocr_text.dart';
 import 'package:scanner/features/pdf/pdf_builder.dart';
+import 'package:scanner/features/pdf/pdf_text_images.dart';
+import 'package:scanner/features/pdf/pdf_text_layer_font.dart';
 
 Uint8List jpeg(int w, int h, {bool withExif = false}) {
   final image = img.Image(width: w, height: h);
@@ -124,9 +126,20 @@ void main() {
     }
   });
 
-  test('watermark outside Latin-1 is rejected', () {
-    expect(PdfExportOptions.isSupportedWatermark('Copy – 22 Nov'), isFalse);
-    expect(PdfExportOptions.isSupportedWatermark('Copie réservée'), isTrue);
+  PdfTextImage fakeTextImage() => PdfTextImage(
+    rgba: Uint8List(40 * 10 * 4)..fillRange(0, 1600, 200),
+    width: 40,
+    height: 10,
+    fontPx: 9,
+  );
+
+  test('watermarks in any script; non-Latin ones are drawn as an image', () {
+    expect(PdfExportOptions.isSupportedWatermark('Copy – 22 Nov'), isTrue);
+    expect(PdfExportOptions.isSupportedWatermark('நகல் மட்டும்'), isTrue);
+    expect(PdfExportOptions.isSupportedWatermark('a\nb'), isFalse);
+    expect(PdfTextImage.needed('Copie réservée'), isFalse);
+    expect(PdfTextImage.needed('நகல்'), isTrue);
+    // The caller must supply the image.
     expect(
       PdfBuilder.buildSync([
         jpeg(10, 10),
@@ -135,7 +148,52 @@ void main() {
     );
   });
 
-  test('recognised text becomes an invisible, searchable layer', () async {
+  test('a non-Latin watermark image is embedded once for all pages', () async {
+    final pdf = String.fromCharCodes(
+      await PdfBuilder.buildSync(
+        [jpeg(60, 80), jpeg(60, 80), jpeg(60, 80)],
+        const PdfExportOptions(watermark: 'நகல்'),
+        textImages: {PdfTextImage.watermarkKey('நகல்'): fakeTextImage()},
+        compress: false,
+      ),
+    );
+    // 3 page JPEGs + 1 shared watermark image (and its alpha mask).
+    final images = RegExp(r'/Subtype\s*/Image').allMatches(pdf).length;
+    expect(images, inInclusiveRange(4, 5));
+    expect(
+      RegExp(r'/Width 40\b').allMatches(pdf),
+      hasLength(2),
+      reason: 'one image + its alpha mask, shared by every page',
+    );
+  });
+
+  test('non-Latin text notes are drawn from their images', () async {
+    const note = TextNote(
+      position: NPoint(0.1, 0.1),
+      text: 'சரி',
+      color: InkColor.blue,
+      size: 0.05,
+    );
+    final pdf = String.fromCharCodes(
+      await PdfBuilder.buildSync(
+        [jpeg(60, 80)],
+        const PdfExportOptions(),
+        annotations: [
+          [note],
+        ],
+        textImages: {PdfTextImage.noteKey(note): fakeTextImage()},
+        compress: false,
+      ),
+    );
+    expect(
+      RegExp(r'/Width 40\b').allMatches(pdf),
+      hasLength(2),
+      reason: 'one image + its alpha mask, shared by every page',
+    );
+    expect(pdf, isNot(contains('(?')), reason: 'no "?" fallback text');
+  });
+
+  test('recognised text in any script becomes an invisible layer', () async {
     const lines = [
       OcrLine(
         text: 'Invoice 4711',
@@ -144,8 +202,16 @@ void main() {
         width: 0.5,
         height: 0.05,
       ),
-      OcrLine(text: 'Total due', left: 0.1, top: 0.8, width: 0.3, height: 0.04),
-      OcrLine(text: 'நகல் only', left: 0.1, top: 0.5, width: 0.3, height: 0.04),
+      OcrLine(
+        text: 'நகல் மட்டும்',
+        left: 0.1,
+        top: 0.3,
+        width: 0.4,
+        height: 0.04,
+      ),
+      OcrLine(text: 'فاتورة', left: 0.1, top: 0.4, width: 0.3, height: 0.04),
+      OcrLine(text: '发票 Größe', left: 0.1, top: 0.5, width: 0.3, height: 0.04),
+      OcrLine(text: 'ok 👍', left: 0.1, top: 0.6, width: 0.2, height: 0.04),
     ];
     final pdf = await PdfBuilder.buildSync(
       [jpeg(600, 800), jpeg(600, 800)],
@@ -155,10 +221,36 @@ void main() {
     );
     dump('searchable', pdf);
     final text = String.fromCharCodes(pdf);
-    expect(text, contains('(Invoice 4711)'));
-    expect(text, contains('(Total due)'));
-    expect(text, contains('(only)'), reason: 'Latin part kept');
     expect(text, contains('3 Tr'), reason: 'invisible render mode');
+    expect(text, contains('/GlyphLessFont'));
+    expect(text, contains('/Identity-H'));
+    // ToUnicode maps CIDs back to the recognised characters, including
+    // Tamil (0B95 = க), Arabic (0641 = ف), CJK (53D1 = 发) and an emoji as
+    // a UTF-16 surrogate pair (D83D DC4D = 👍).
+    for (final u in ['0b95', '0641', '53d1', '00df', 'd83ddc4d']) {
+      expect(text.toLowerCase(), contains('<$u>'), reason: u);
+    }
+    expect(text, contains('/FontFile2'), reason: 'tiny font embedded');
+
+    final plain = await PdfBuilder.buildSync(
+      [jpeg(600, 800)],
+      const PdfExportOptions(),
+      compress: false,
+    );
+    expect(
+      String.fromCharCodes(plain),
+      isNot(contains('GlyphLessFont')),
+      reason: 'font only added when there is text',
+    );
+
+    dump(
+      'searchable_protected',
+      await PdfBuilder.buildSync(
+        [jpeg(600, 800)],
+        const PdfExportOptions(password: 'test-pass-1'),
+        text: [lines],
+      ),
+    );
   });
 
   test('text list must match the page count', () {
@@ -259,5 +351,46 @@ void main() {
     expect(draws[0].$2, closeTo(153.0, 0.5));
     expect(draws[2].$1, closeTo(153.0, 0.5)); // portrait card turned
     expect(draws[2].$2, closeTo(242.6, 0.5));
+  });
+
+  test('right-to-left text is stored in visual order', () {
+    String v(String s) => PdfBuilder.visualOrder(s);
+    expect(v('Invoice 42'), 'Invoice 42'); // untouched
+    expect(v('אבג'), 'גבא');
+    // Numbers and Latin inside RTL keep their own order.
+    expect(v('אב 123 גד'), 'דג 123 בא');
+    // RTL inside LTR: only the RTL run flips.
+    expect(v('Total: אבג'), 'Total: גבא');
+    // Combining marks stay after their letter (بِ = ب + kasra).
+    expect(v('بِت'), 'تبِ');
+  });
+
+  test('the embedded glyph-less font is a well-formed TrueType file', () {
+    final f = glyphlessTrueType;
+    final d = f.buffer.asByteData();
+    expect(d.getUint32(0), 0x00010000);
+    final n = d.getUint16(4);
+    final tags = [
+      for (var i = 0; i < n; i++)
+        String.fromCharCodes(f.sublist(12 + 16 * i, 16 + 16 * i)),
+    ];
+    expect(tags, [
+      'OS/2',
+      'cmap',
+      'glyf',
+      'head',
+      'hhea',
+      'hmtx',
+      'loca',
+      'maxp',
+      'name',
+      'post',
+    ]);
+    var sum = 0;
+    for (var i = 0; i < f.length; i += 4) {
+      sum = (sum + d.getUint32(i)) & 0xFFFFFFFF;
+    }
+    expect(sum, 0xB1B0AFBA, reason: 'file checksum');
+    expect(f.length, lessThan(1024));
   });
 }

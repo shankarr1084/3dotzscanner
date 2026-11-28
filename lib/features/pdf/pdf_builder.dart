@@ -9,6 +9,8 @@ import 'package:pdf/widgets.dart' as pw;
 import '../../data/annotations.dart';
 import '../../data/ocr_text.dart';
 import 'pdf_annotations.dart';
+import 'pdf_text_images.dart';
+import 'pdf_text_layer_font.dart';
 import 'pdf_aes256_encryption.dart';
 
 enum PdfPageSize {
@@ -76,11 +78,11 @@ class PdfExportOptions {
 
   static const maxWatermarkLength = 80;
 
-  /// The built-in PDF font (Helvetica, WinAnsi encoding) only covers Latin-1;
-  /// other scripts would need an embedded font.
+  /// Any script; one line. Text outside Latin-1 is drawn as an image
+  /// (PdfTextImage), which the caller provides.
   static bool isSupportedWatermark(String text) =>
       text.length <= maxWatermarkLength &&
-      text.codeUnits.every((c) => c >= 0x20 && c <= 0xFF && c != 0x7F);
+      !text.codeUnits.any((c) => c < 0x20 || c == 0x7F);
 
   PdfExportOptions copyWith({
     PdfPageSize? pageSize,
@@ -113,10 +115,17 @@ class PdfBuilder {
     PdfExportOptions options, {
     List<List<OcrLine>?>? text,
     List<List<Annotation>>? annotations,
+    Map<String, PdfTextImage> textImages = const {},
   }) {
     if (pages.isEmpty) throw ArgumentError.value(pages, 'pages');
     return Isolate.run(
-      () => buildSync(pages, options, text: text, annotations: annotations),
+      () => buildSync(
+        pages,
+        options,
+        text: text,
+        annotations: annotations,
+        textImages: textImages,
+      ),
     );
   }
 
@@ -126,6 +135,7 @@ class PdfBuilder {
     PdfExportOptions options, {
     List<List<OcrLine>?>? text,
     List<List<Annotation>>? annotations,
+    Map<String, PdfTextImage> textImages = const {},
     bool compress = true,
   }) async {
     if (text != null && text.length != pages.length) {
@@ -148,8 +158,29 @@ class PdfBuilder {
         userPassword: password,
       );
     }
-    final textFont = PdfFont.helvetica(doc.document);
+    final textFont = _Fonts(
+      PdfFont.helvetica(doc.document),
+      // Only added to the PDF when there is recognised text to embed.
+      text?.any((l) => l != null && l.isNotEmpty) ?? false
+          ? PdfTextLayerFont(doc.document)
+          : null,
+      {
+        for (final e in textImages.entries)
+          e.key: PdfImage(
+            doc.document,
+            image: e.value.rgba,
+            width: e.value.width,
+            height: e.value.height,
+          ),
+      },
+      textImages,
+    );
     final watermark = mark != null && mark.isNotEmpty ? mark : null;
+    if (watermark != null &&
+        PdfTextImage.needed(watermark) &&
+        !textImages.containsKey(PdfTextImage.watermarkKey(watermark))) {
+      throw ArgumentError.value(watermark, 'watermark', 'needs a text image');
+    }
     final prepared = [
       for (final (index, page) in pages.indexed)
         _Prepared(
@@ -190,7 +221,7 @@ class PdfBuilder {
                 PdfPoint(oriented.width, oriented.height),
                 textFont,
               ),
-              if (watermark != null) _watermark(watermark, oriented),
+              if (watermark != null) _watermark(watermark, oriented, textFont),
             ],
           ),
         ),
@@ -209,7 +240,7 @@ class PdfBuilder {
     pw.Document doc,
     List<_Prepared> pages,
     PdfExportOptions options,
-    PdfFont font,
+    _Fonts font,
     String? watermark,
   ) {
     final sheet = options.pageSize == PdfPageSize.letter
@@ -226,7 +257,7 @@ class PdfBuilder {
             children: [
               for (final (slot, p) in pair.indexed)
                 _idCardSlot(p, slot, sheet, font),
-              if (watermark != null) _watermark(watermark, sheet),
+              if (watermark != null) _watermark(watermark, sheet, font),
             ],
           ),
         ),
@@ -238,7 +269,7 @@ class PdfBuilder {
     _Prepared p,
     int slot,
     PdfPageFormat sheet,
-    PdfFont font,
+    _Fonts font,
   ) {
     final landscape = p.image.width >= p.image.height;
     final boxW = landscape ? idCardLong : idCardShort;
@@ -260,11 +291,7 @@ class PdfBuilder {
 
   /// The page image fitted into [size], with its annotations and invisible
   /// text layer on top.
-  static List<pw.Widget> _imageLayers(
-    _Prepared p,
-    PdfPoint size,
-    PdfFont font,
-  ) {
+  static List<pw.Widget> _imageLayers(_Prepared p, PdfPoint size, _Fonts font) {
     final aspect = p.image.width / p.image.height;
     final lines = p.lines;
     return [
@@ -277,67 +304,137 @@ class PdfBuilder {
           foregroundPainter: (canvas, s) => paintPdfAnnotations(
             canvas,
             PageImageBox(s, aspect),
-            font,
+            font.annotations,
             p.marks,
+            textImages: font.images,
+            textImageInfo: font.imageInfo,
           ),
         ),
-      if (lines != null && lines.isNotEmpty)
+      if ((lines, font.textLayer) case (
+        final lines?,
+        final layerFont?,
+      ) when lines.isNotEmpty)
         pw.CustomPaint(
           size: size,
           foregroundPainter: (canvas, s) =>
-              _paintTextLayer(canvas, s, font, lines, aspect),
+              _paintTextLayer(canvas, s, layerFont, lines, aspect),
         ),
     ];
   }
 
   /// Draws each recognised line invisibly (text render mode 3) over the
-  /// same spot in the page image: sized to the line height and horizontally
-  /// scaled to the line width, so search hits and selections line up with
-  /// the visible words. The built-in font only encodes Latin-1; other
-  /// characters are left out of the layer (they stay visible in the image).
+  /// same spot in the page image: one em tall (the font's box is exactly
+  /// 0..1 em) and horizontally scaled to the line width, so search hits and
+  /// selections line up with the visible words. Any script works: the text
+  /// layer font maps codes straight to Unicode (see PdfTextLayerFont).
   static void _paintTextLayer(
     PdfGraphics canvas,
     PdfPoint page,
-    PdfFont font,
+    PdfTextLayerFont font,
     List<OcrLine> lines,
     double imageAspect,
   ) {
     final box = PageImageBox(page, imageAspect);
 
     for (final line in lines) {
-      final text = String.fromCharCodes(
-        line.text.runes.map((c) => c >= 0x20 && c <= 0xFF ? c : 0x20),
-      ).trim();
+      final text = visualOrder(
+        String.fromCharCodes(
+          line.text.runes.map((c) => c < 0x20 || c == 0x7F ? 0x20 : c),
+        ).trim(),
+      );
       if (text.isEmpty) continue;
-      final lineH = line.height * box.h;
+      final fontSize = line.height * box.h;
       final targetW = line.width * box.w;
-      if (lineH <= 0 || targetW <= 0) continue;
-      final fontSize = lineH * 0.78;
-      final natural = font.stringMetrics(text).width * fontSize;
-      if (natural <= 0) continue;
-      final x = box.x(line.left);
-      // Baseline: bottom of the box plus Helvetica's descent (~0.21 em).
-      final y = box.y(line.top + line.height) + fontSize * 0.21;
+      if (fontSize <= 0 || targetW <= 0) continue;
+      final natural = text.runes.length * PdfTextLayerFont.advance * fontSize;
       canvas.drawString(
         font,
         fontSize,
         text,
-        x,
-        y,
-        scale: (targetW / natural).clamp(0.1, 10.0),
+        box.x(line.left),
+        box.y(line.top + line.height),
+        scale: (targetW / natural).clamp(0.05, 20.0),
         mode: PdfTextRenderingMode.invisible,
       );
     }
   }
 
+  static final _rtlChar = RegExp(r'[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]');
+  static final _strongChar = RegExp(r'[\p{L}\p{N}]', unicode: true);
+  static final _cluster = RegExp(r'\P{M}\p{M}*|\p{M}+', unicode: true);
+
+  /// PDF text is read in visual (left-to-right on the page) order, so
+  /// right-to-left runs (Arabic, Hebrew...) are reversed as they would be
+  /// displayed, keeping combining marks with their letter, and LTR runs
+  /// (numbers, Latin words) inside RTL text stay as they are. Viewers undo
+  /// this when extracting, so copied and searched text is in reading order.
+  static String visualOrder(String s) {
+    if (!_rtlChar.hasMatch(s)) return s;
+    final clusters = [for (final m in _cluster.allMatches(s)) m[0]!];
+    // 1 = RTL, -1 = LTR, 0 = neutral (spaces, punctuation).
+    final types = [
+      for (final c in clusters)
+        _rtlChar.hasMatch(c)
+            ? 1
+            : _strongChar.hasMatch(c)
+            ? -1
+            : 0,
+    ];
+    final base = types.firstWhere((t) => t != 0, orElse: () => 1);
+    // Neutrals take the direction of their neighbours if both agree,
+    // otherwise the line's base direction.
+    for (var i = 0; i < types.length; i++) {
+      if (types[i] != 0) continue;
+      var j = i;
+      while (j < types.length && types[j] == 0) {
+        j++;
+      }
+      final before = i > 0 ? types[i - 1] : base;
+      final after = j < types.length ? types[j] : base;
+      final t = before == after ? before : base;
+      types.fillRange(i, j, t);
+      i = j - 1;
+    }
+    final runs = <(int, List<String>)>[];
+    for (final (i, c) in clusters.indexed) {
+      if (runs.isEmpty || runs.last.$1 != types[i]) {
+        runs.add((types[i], [c]));
+      } else {
+        runs.last.$2.add(c);
+      }
+    }
+    final ordered = base == 1 ? runs.reversed : runs;
+    return [
+      for (final (dir, cs) in ordered) (dir == 1 ? cs.reversed : cs).join(),
+    ].join();
+  }
+
   /// Large, semi-transparent text along the page diagonal. It is drawn as
   /// page content over the image, so it can't be removed by deleting an
   /// annotation layer.
-  static pw.Widget _watermark(String text, PdfPageFormat page) {
+  static pw.Widget _watermark(String text, PdfPageFormat page, _Fonts fonts) {
     final angle = math.atan2(page.height, page.width);
     final diagonal = math.sqrt(
       page.width * page.width + page.height * page.height,
     );
+    final key = PdfTextImage.watermarkKey(text);
+    if (fonts.images[key] case final image?) {
+      // Pre-drawn (non-Latin) text: same size rule as the font path, by
+      // the image's own aspect ratio.
+      final info = fonts.imageInfo[key]!;
+      final w = math.min(diagonal * 0.8, 72 * info.width / info.fontPx);
+      return pw.Transform.rotate(
+        angle: angle,
+        child: pw.Opacity(
+          opacity: 0.28,
+          child: pw.Image(
+            pw.ImageProxy(image),
+            width: w,
+            height: w * info.height / info.width,
+          ),
+        ),
+      );
+    }
     // Helvetica averages ~0.55 em per character.
     final fontSize = math.min(72.0, diagonal * 0.8 / (text.length * 0.55));
     return pw.Transform.rotate(
@@ -391,4 +488,15 @@ class _Prepared {
   final ({Uint8List jpeg, int width, int height}) image;
   final List<OcrLine>? lines;
   final List<Annotation> marks;
+}
+
+/// Resources shared by every page: Helvetica for annotation text, the
+/// glyph-less Unicode font for the OCR layer (null when there is no text),
+/// and pre-drawn text images (each embedded once).
+class _Fonts {
+  const _Fonts(this.annotations, this.textLayer, this.images, this.imageInfo);
+  final PdfFont annotations;
+  final PdfTextLayerFont? textLayer;
+  final Map<String, PdfImage> images;
+  final Map<String, PdfTextImage> imageInfo;
 }

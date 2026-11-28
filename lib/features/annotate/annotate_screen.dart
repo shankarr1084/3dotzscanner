@@ -580,7 +580,7 @@ class _TextDialogState extends State<_TextDialog> {
   String? get _error {
     final t = _controller.text;
     if (t.isEmpty || TextNote.isSupportedText(t)) return null;
-    return 'Only Latin letters, digits and punctuation can be exported';
+    return 'Use a single line';
   }
 
   @override

@@ -163,15 +163,20 @@ Future<void> _startSession() async {
 /// The system picker hands the app private copies of picked files (PDFs and
 /// images to import, backups to restore). They are deleted after use; this
 /// catches copies left by a crash or kill: Android `<cache>/picked`, iOS
-/// `tmp/<bundle id>-Inbox`.
+/// `tmp/<bundle id>-Inbox` and `tmp/incoming`. (Android's shared-file copies
+/// in `<cache>/incoming` are cleared natively at process start.)
 Future<void> _purgePickedCopies(Directory cache) async {
   try {
     final dirs = [
       Directory('${cache.path}/picked'),
-      if (Platform.isIOS)
+      if (Platform.isIOS) ...[
         ...Directory.systemTemp.listSync().whereType<Directory>().where(
           (d) => d.path.endsWith('-Inbox'),
         ),
+        // Shared files moved out of Documents/Inbox but not imported (the
+        // Inbox itself is drained by IncomingFiles after startup).
+        Directory('${Directory.systemTemp.path}/incoming'),
+      ],
     ];
     for (final d in dirs) {
       if (await d.exists()) await d.delete(recursive: true);

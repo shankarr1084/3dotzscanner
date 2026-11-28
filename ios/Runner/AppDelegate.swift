@@ -102,6 +102,8 @@ import VisionKit
     files.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { return }
       switch call.method {
+      case "takeIncoming":
+        result(IncomingFiles.shared.take())
       case "pickFile":
         self.filePicker.pick(types: [.data], multiple: false, result: result)
       case "pickFiles":
@@ -117,6 +119,7 @@ import VisionKit
       }
     }
     filesChannel = files
+    IncomingFiles.shared.channel = files
 
     // Dart: lib/features/import/pdf_renderer.dart
     let pdf = FlutterMethodChannel(name: "com.threedotz.scanner/pdf", binaryMessenger: messenger)
@@ -183,6 +186,11 @@ import VisionKit
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? url.setResourceValues(values)
+    // Documents/Inbox briefly holds files shared into the app.
+    if var inbox = IncomingFiles.inboxURL {
+      try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+      try? inbox.setResourceValues(values)
+    }
   }
 }
 
@@ -234,6 +242,61 @@ final class FilePicker: NSObject, UIDocumentPickerDelegate {
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
     pending?(nil)
     pending = nil
+  }
+}
+
+/// Files shared into the app. iOS copies them into Documents/Inbox (which
+/// is backed up and visible in Files when file sharing is on, so files must
+/// not stay there); take() moves them into a private temporary folder and
+/// returns [{path, name}] for Dart to import and then delete.
+final class IncomingFiles {
+  static let shared = IncomingFiles()
+  weak var channel: FlutterMethodChannel?
+
+  static var inboxURL: URL? {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("Inbox", isDirectory: true)
+  }
+
+  /// URLs from scene(_:openURLContexts:). Files outside the Inbox (not
+  /// expected, as documents aren't opened in place) are copied into it.
+  func received(_ urls: [URL]) {
+    let fm = FileManager.default
+    guard let inbox = Self.inboxURL else { return }
+    try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+    for url in urls where url.isFileURL {
+      if url.deletingLastPathComponent().standardizedFileURL == inbox.standardizedFileURL {
+        continue
+      }
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      let target = inbox.appendingPathComponent(UUID().uuidString)
+        .appendingPathExtension(url.pathExtension)
+      try? fm.copyItem(at: url, to: target)
+    }
+    channel?.invokeMethod("incomingAvailable", arguments: nil)
+  }
+
+  func take() -> [[String: String]] {
+    let fm = FileManager.default
+    guard let inbox = Self.inboxURL,
+      let items = try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
+    else { return [] }
+    let dir = fm.temporaryDirectory.appendingPathComponent("incoming", isDirectory: true)
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    var out: [[String: String]] = []
+    for item in items.prefix(100) {
+      let target = dir.appendingPathComponent(UUID().uuidString)
+      do {
+        try fm.moveItem(at: item, to: target)
+        out.append(["path": target.path, "name": item.lastPathComponent])
+      } catch {
+        try? fm.removeItem(at: item)
+      }
+    }
+    // Anything beyond the limit is not kept around.
+    for item in items.dropFirst(100) { try? fm.removeItem(at: item) }
+    return out
   }
 }
 

@@ -12,6 +12,7 @@ import '../lock/app_lock.dart';
 import '../print/print_service.dart';
 import 'pdf_aes256_encryption.dart';
 import 'pdf_builder.dart';
+import 'pdf_text_images.dart';
 
 final pdfBuilderProvider = Provider<PdfBuilder>((ref) => const PdfBuilder());
 
@@ -81,7 +82,7 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
     }
     return text.length > PdfExportOptions.maxWatermarkLength
         ? 'Too long'
-        : 'Only Latin letters, digits and punctuation are supported';
+        : 'Use a single line';
   }
 
   final _shareButtonKey = GlobalKey();
@@ -102,12 +103,20 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
       if (!mounted) return;
       setState(() => _status = 'Building PDF…');
       final mark = _watermark.text.trim();
+      final annotations = [for (final p in doc.pages) p.annotations];
+      // Watermark/notes in non-Latin scripts are drawn by Flutter (proper
+      // shaping with the device's fonts) and embedded as images.
+      final textImages = await textImagesFor(
+        watermark: mark.isEmpty ? null : mark,
+        annotations: annotations,
+      );
       final pdf = await ref
           .read(pdfBuilderProvider)
           .build(
             pages,
             text: text,
-            annotations: [for (final p in doc.pages) p.annotations],
+            annotations: annotations,
+            textImages: textImages,
             _options.copyWith(
               watermark: () => mark.isEmpty ? null : mark,
               password: () => _protect && !widget.print ? _password.text : null,

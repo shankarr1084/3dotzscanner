@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-enum PageFilter { original, greyscale, blackWhite, magicColour }
+enum PageFilter { original, greyscale, blackWhite, magicColour, removeShadows }
 
 /// How hard "Compress document" shrinks stored pages (in place; the
 /// original resolution is not kept).
@@ -200,6 +200,7 @@ class ImageOps {
       PageFilter.original => out,
       PageFilter.greyscale => img.grayscale(out),
       PageFilter.blackWhite => adaptiveThreshold(img.grayscale(out)),
+      PageFilter.removeShadows => removeShadows(out),
       PageFilter.magicColour => img.adjustColor(
         img.normalize(out, min: 0, max: 255),
         contrast: 1.25,
@@ -236,6 +237,94 @@ class ImageOps {
       y2: y2 - 1,
       color: img.ColorRgb8(0, 0, 0),
       alphaBlend: false,
+    );
+  }
+
+  /// Flattens shadows and uneven lighting while keeping colour ("No
+  /// shadow"): estimates the paper background at low resolution (a max
+  /// filter removes text and lines, a blur smooths it), then divides each
+  /// pixel by its background, so paper becomes white wherever it was lit
+  /// from, and ink keeps its contrast relative to the paper around it.
+  static img.Image removeShadows(img.Image src) {
+    final rgb = src.numChannels == 3 && src.format == img.Format.uint8
+        ? src
+        : src.convert(numChannels: 3, format: img.Format.uint8);
+    final w = rgb.width, h = rgb.height;
+    final step = math.max(1, math.max(w, h) ~/ 256);
+    var small = img.copyResize(
+      rgb,
+      width: math.max(1, w ~/ step),
+      height: math.max(1, h ~/ step),
+      interpolation: img.Interpolation.average,
+    );
+    // Window ≈ 4 % of the page: wider than text strokes, so they vanish
+    // from the background. Solid areas bigger than that (large photos or
+    // logos) are partly treated as background and lightened.
+    small = _maxFilter(
+      small,
+      math.max(3, math.max(small.width, small.height) ~/ 50),
+    );
+    small = img.gaussianBlur(small, radius: 3);
+    final bg = img
+        .copyResize(
+          small,
+          width: w,
+          height: h,
+          interpolation: img.Interpolation.linear,
+        )
+        .toUint8List();
+    final px = rgb.toUint8List();
+    final out = Uint8List(px.length);
+    for (var i = 0; i < px.length; i++) {
+      // Divide by the background, then stretch so faint paper texture and
+      // JPEG noise near white go fully white.
+      final v = px[i] * 255 / math.max(bg[i], 24);
+      out[i] = ((v - 25) * 255 / 215).round().clamp(0, 255);
+    }
+    return img.Image.fromBytes(
+      width: w,
+      height: h,
+      bytes: out.buffer,
+      numChannels: 3,
+    );
+  }
+
+  /// Per-channel maximum over a (2r+1)² window: lightens away dark detail.
+  /// Separable (rows, then columns).
+  static img.Image _maxFilter(img.Image src, int r) {
+    final w = src.width, h = src.height;
+    final a = src.toUint8List();
+    final tmp = Uint8List(a.length);
+    final out = Uint8List(a.length);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        for (var c = 0; c < 3; c++) {
+          var m = 0;
+          for (var k = math.max(0, x - r); k <= math.min(w - 1, x + r); k++) {
+            final v = a[(y * w + k) * 3 + c];
+            if (v > m) m = v;
+          }
+          tmp[(y * w + x) * 3 + c] = m;
+        }
+      }
+    }
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        for (var c = 0; c < 3; c++) {
+          var m = 0;
+          for (var k = math.max(0, y - r); k <= math.min(h - 1, y + r); k++) {
+            final v = tmp[(k * w + x) * 3 + c];
+            if (v > m) m = v;
+          }
+          out[(y * w + x) * 3 + c] = m;
+        }
+      }
+    }
+    return img.Image.fromBytes(
+      width: w,
+      height: h,
+      bytes: out.buffer,
+      numChannels: 3,
     );
   }
 

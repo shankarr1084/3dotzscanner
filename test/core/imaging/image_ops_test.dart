@@ -151,4 +151,47 @@ void main() {
       );
     });
   });
+
+  test('No shadow evens out a shadowed page and keeps the text dark', () {
+    // Paper lit from the right: 120 (deep shadow) on the left to 235 on the
+    // right, with dark text strokes on both sides.
+    const w = 600, h = 400;
+    final page = img.Image(width: w, height: h);
+    bool text(int x, int y) => (y % 40 < 4) && (x % 100 < 60);
+    for (final p in page) {
+      final paper = 120 + (p.x * 115 ~/ w);
+      final v = text(p.x, p.y) ? paper ~/ 4 : paper;
+      p.setRgb(v, v, v);
+    }
+    final out = ImageOps.applyToImage(
+      page,
+      const EditParams(filter: PageFilter.removeShadows),
+    );
+    int at(int x, int y) => out.getPixel(x, y).r.toInt();
+    // Paper: both sides close to white, despite a 115-level gradient.
+    expect(at(30, 20), greaterThan(225));
+    expect(at(570, 20), greaterThan(225));
+    expect((at(30, 20) - at(570, 20)).abs(), lessThan(20));
+    // Text: still dark on both sides.
+    expect(at(30, 1), lessThan(90));
+    expect(at(530, 1), lessThan(90));
+    expect([out.width, out.height], [w, h]);
+  });
+
+  test('No shadow keeps colour', () {
+    final page = img.Image(width: 300, height: 300);
+    for (final p in page) {
+      // Blue handwriting-like strokes, 3 px wide.
+      final stroke = p.y % 30 < 3 && p.x > 60 && p.x < 240;
+      if (stroke) {
+        p.setRgb(40, 60, 200); // blue ink
+      } else {
+        p.setRgb(200, 195, 185);
+      }
+    }
+    final out = ImageOps.removeShadows(page);
+    final ink = out.getPixel(120, 121);
+    expect(ink.b, greaterThan(ink.r + 80));
+    expect(out.getPixel(10, 10).r, greaterThan(240));
+  });
 }

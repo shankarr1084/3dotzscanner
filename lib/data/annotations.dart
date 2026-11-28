@@ -147,11 +147,12 @@ class TextNote extends Annotation {
 
   static const maxLength = 200;
 
-  /// Text notes are drawn into exported PDFs with the built-in Latin-1 font.
+  /// One line, any script (non-Latin text is drawn into exported PDFs as
+  /// an image, see PdfTextImage).
   static bool isSupportedText(String t) =>
       t.trim().isNotEmpty &&
       t.length <= maxLength &&
-      t.codeUnits.every((c) => c >= 0x20 && c <= 0xFF && c != 0x7F);
+      !t.codeUnits.any((c) => c < 0x20 || c == 0x7F);
 
   TextNote movedBy(NPoint d) =>
       TextNote(position: position + d, text: text, color: color, size: size);

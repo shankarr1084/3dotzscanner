@@ -49,6 +49,12 @@
 - [ ] Check `play-services-code-scanner` doesn't bring back INTERNET in the merged release manifest (the release workflow check should catch it).
 - [ ] Compress a 20-page scan on a low-end Android phone: time it, and check text and annotations still line up in the viewer and in an exported PDF.
 
+## Iteration 8 follow-ups
+- [ ] Share into the app on devices: a PDF from Mail/WhatsApp/Files, several photos from Photos/Gallery, "Open with" from a file manager; with the app closed, in the background, and locked. Check nothing is visible before unlocking and the iOS `Documents/Inbox` is empty afterwards.
+- [ ] Try "No shadow" on real scans with hand shadows, curled pages and coloured stamps/photos; compare with Magic colour. Time it on a low-end Android phone.
+- [ ] Export a Tamil (typed note/watermark) PDF and check it looks right in Acrobat, Chrome and Files/Preview; search a recognised Arabic/Chinese page in Acrobat and Chrome too (only PDFKit was checked).
+- [ ] Decide on Tamil OCR (Tesseract), see ROADMAP iteration 8.
+
 ## Apple
 - [ ] Apple Developer Program enrolment; register the App ID.
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.

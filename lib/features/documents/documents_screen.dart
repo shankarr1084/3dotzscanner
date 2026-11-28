@@ -7,6 +7,7 @@ import '../../core/ui/encrypted_image.dart';
 import '../../core/ui/formatting.dart';
 import '../../data/document_store.dart';
 import '../import/import_actions.dart';
+import '../import/incoming_files_listener.dart';
 import '../qr/qr_actions.dart';
 import '../scan/scan_actions.dart';
 import 'document_actions.dart';
@@ -114,43 +115,47 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     final list = docs.value ?? const <DocumentSummary>[];
     _selected.retainAll(list.map((d) => d.id));
     final selecting = _selected.isNotEmpty;
-    return PopScope(
-      canPop: !selecting,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) setState(_selected.clear);
-      },
-      child: Scaffold(
-        appBar: selecting ? _selectionBar(list) : _normalBar(),
-        body: Column(
-          children: [
-            if (!selecting && (tags.isNotEmpty || tag != null))
-              _TagFilterBar(tags: tags, selected: tag),
-            Expanded(
-              child: docs.when(
-                data: (list) => list.isEmpty
-                    ? _EmptyState(searching: query.isNotEmpty, tag: tag)
-                    : _DocumentGrid(
-                        documents: list,
-                        selected: _selected,
-                        onTap: (d) => selecting
-                            ? _toggle(d.id)
-                            : context.push('/doc/${d.id}'),
-                        onLongPress: (d) => _toggle(d.id),
-                      ),
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, _) =>
-                    const Center(child: Text('Documents could not be loaded.')),
+    return IncomingFilesListener(
+      child: PopScope(
+        canPop: !selecting,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) setState(_selected.clear);
+        },
+        child: Scaffold(
+          appBar: selecting ? _selectionBar(list) : _normalBar(),
+          body: Column(
+            children: [
+              if (!selecting && (tags.isNotEmpty || tag != null))
+                _TagFilterBar(tags: tags, selected: tag),
+              Expanded(
+                child: docs.when(
+                  data: (list) => list.isEmpty
+                      ? _EmptyState(searching: query.isNotEmpty, tag: tag)
+                      : _DocumentGrid(
+                          documents: list,
+                          selected: _selected,
+                          onTap: (d) => selecting
+                              ? _toggle(d.id)
+                              : context.push('/doc/${d.id}'),
+                          onLongPress: (d) => _toggle(d.id),
+                        ),
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
+                  error: (_, _) => const Center(
+                    child: Text('Documents could not be loaded.'),
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
+          floatingActionButton: selecting
+              ? null
+              : _ScanButtons(
+                  busy: _busy,
+                  onScan: _scan,
+                  onImportFiles: _importFiles,
+                ),
         ),
-        floatingActionButton: selecting
-            ? null
-            : _ScanButtons(
-                busy: _busy,
-                onScan: _scan,
-                onImportFiles: _importFiles,
-              ),
       ),
     );
   }

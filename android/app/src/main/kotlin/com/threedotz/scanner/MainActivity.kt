@@ -53,6 +53,11 @@ class MainActivity : FlutterFragmentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private var pendingPick: MethodChannel.Result? = null
     private var pendingPickMany: MethodChannel.Result? = null
+    private var filesChannel: MethodChannel? = null
+
+    // Files shared into the app, copied to cache/incoming; taken by Dart
+    // (takeIncoming). Only touched on the main thread.
+    private val incoming = mutableListOf<Map<String, String?>>()
 
     // Open PDFs for import, by handle. Only touched on the `io` thread:
     // PdfRenderer is not thread-safe.
@@ -88,7 +93,76 @@ class MainActivity : FlutterFragmentActivity() {
         // recents thumbnail can capture document content during startup.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         super.onCreate(savedInstanceState)
+        // A fresh process: copies left by a previous one (crash, kill before
+        // import) are stale. Queued before any new copy on the same thread.
+        if (savedInstanceState == null) {
+            io.execute { File(cacheDir, INCOMING_DIR).deleteRecursively() }
+        }
+        handleIncoming(intent)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncoming(intent)
+    }
+
+    /**
+     * Share / Open-with: copies the shared PDFs and images into the app's
+     * cache while the sender's read grant is valid, then tells Dart. Only
+     * content:// URIs from other apps are accepted (no file:// paths, which
+     * could point into this app's own private storage).
+     */
+    private fun handleIncoming(intent: Intent?) {
+        if (intent == null || intent.getBooleanExtra(EXTRA_HANDLED, false)) return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(streamExtra(intent))
+            Intent.ACTION_SEND_MULTIPLE -> streamListExtra(intent)
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            else -> emptyList()
+        }.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
+            .take(MAX_INCOMING)
+        // Don't import the same intent again after a configuration change or
+        // when the activity is recreated.
+        intent.putExtra(EXTRA_HANDLED, true)
+        if (uris.isEmpty()) return
+        io.execute {
+            val dir = File(cacheDir, INCOMING_DIR).apply { mkdirs() }
+            val copied = uris.mapNotNull { uri ->
+                val target = File(dir, UUID.randomUUID().toString())
+                try {
+                    contentResolver.openInputStream(uri).use { input ->
+                        requireNotNull(input) { "cannot open" }
+                        target.outputStream().use { input.copyTo(it) }
+                    }
+                    mapOf("path" to target.absolutePath, "name" to displayName(uri))
+                } catch (e: Exception) {
+                    target.delete()
+                    null
+                }
+            }
+            mainHandler.post {
+                incoming.addAll(copied)
+                filesChannel?.invokeMethod("incomingAvailable", null)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamExtra(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    @Suppress("DEPRECATION")
+    private fun streamListExtra(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+        } ?: emptyList()
 
     override fun onDestroy() {
         io.execute {
@@ -158,7 +232,14 @@ class MainActivity : FlutterFragmentActivity() {
         }
 
         // Dart: lib/core/files/file_picker.dart
-        MethodChannel(messenger, FILES_CHANNEL).setMethodCallHandler { call, result ->
+        val files = MethodChannel(messenger, FILES_CHANNEL)
+        filesChannel = files
+        files.setMethodCallHandler { call, result ->
+            if (call.method == "takeIncoming") {
+                result.success(incoming.toList())
+                incoming.clear()
+                return@setMethodCallHandler
+            }
             if (pendingPick != null || pendingPickMany != null) {
                 result.error("busy", "picker already open", null)
                 return@setMethodCallHandler
@@ -498,6 +579,9 @@ class MainActivity : FlutterFragmentActivity() {
         const val PDF_CHANNEL = "com.threedotz.scanner/pdf"
         const val PRINT_CHANNEL = "com.threedotz.scanner/print"
         const val QR_CHANNEL = "com.threedotz.scanner/qr"
+        const val INCOMING_DIR = "incoming"
+        const val EXTRA_HANDLED = "com.threedotz.scanner.HANDLED"
+        const val MAX_INCOMING = 100
 
         /** Links a scanned code may open in another app. */
         val OPENABLE_SCHEMES = setOf("http", "https", "mailto", "tel", "sms", "geo")

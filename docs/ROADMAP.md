@@ -13,16 +13,15 @@
 Implemented (not yet tested on a device):
 - Build PDFs from pages: A4 / Letter / fit-to-image, quality presets (High ≈300 dpi, Balanced ≈212 dpi, Small ≈150 dpi), landscape pages for landscape scans.
 - Reorder pages, merge documents, split (move selected pages to a new document), delete selected pages.
-- Text watermark across every page (Latin-1 only until a font is embedded).
+- Text watermark across every page (any script since iteration 8).
 - Password protection: AES-256, PDF Standard Security Handler V5/R6 (`pdf_aes256_encryption.dart`, on `package:pdf`'s encryption hook + `pointycastle`). Verified to open with the right password and refuse wrong/empty ones in pypdf and Apple PDFKit. Passwords are printable ASCII (no SASLprep in Dart).
 - Exported PDFs carry no Info dictionary or XMP metadata, a random document ID, and re-encoded page images (no EXIF).
 
 - Annotate and sign: pen (3 colours, 3 widths), highlighter, text notes, signature (drawn on a pad, optionally saved encrypted for reuse; placed, moved, resized), eraser, undo. Stored as vectors per page (schema v3), shown in the viewer and in re-rendered thumbnails; flattened into exported PDFs as vector page content (no removable /Annots layer). Verified by rendering the exported PDF.
 
 Not done yet:
-- Zoom while annotating; moving/resizing pen strokes; annotation text in non-Latin scripts.
+- Zoom while annotating; moving/resizing pen strokes.
 - Compress existing documents in place (export presets only affect the shared PDF).
-- Non-Latin watermark text (needs an embedded font).
 
 ## Iteration 4: OCR and search
 Implemented (not yet tested on a device):
@@ -33,8 +32,7 @@ Implemented (not yet tested on a device):
 - Searchable PDF: an invisible text layer positioned over each recognised line (verified with Apple PDFKit search and pypdf).
 
 Not done yet / limits:
-- Android OCR is Latin script only (other ML Kit models add several MB each); Tamil is not supported by ML Kit at all.
-- The PDF text layer is Latin-1 only (built-in font); other scripts stay searchable inside the app.
+- Android OCR is Latin script only (other ML Kit models add several MB each). Tamil (and every other Indian script) is supported by neither ML Kit nor Apple Vision (checked against the iOS/macOS 26 Vision language list); it would need Tesseract on both platforms (see iteration 8).
 - Re-running OCR on a page (e.g. after a failure) is not exposed in the UI.
 
 ## Iteration 5: feature gaps vs. a full CamScanner-class app
@@ -71,6 +69,16 @@ Implemented (unit/widget-tested; native code compiled but not yet run on a devic
   - iOS: VisionKit `DataScannerViewController` (iOS 16+ with an A12 chip or newer; older devices get an explanation). ML Kit wasn't used on iOS for the same reason as for OCR (CocoaPods-only; the SPM repackaging includes telemetry).
   - The result is recognised as a link, Wi-Fi network, email, phone number, SMS, location, contact (vCard/MECARD) or text, with matching actions (open, call, write email/message, open in maps, copy password/text). Links show their host and a phishing warning; only http(s), mailto, tel, sms and geo can be handed to other apps. Copying uses the sensitive clipboard. Nothing is stored (no scan history).
 - **Compress document** (document menu → Compress): re-encodes every page in place, *Medium* (≈180 dpi, JPEG 72) or *Strong* (≈140 dpi, JPEG 58), and reports the size before/after. Pages that wouldn't shrink by 5 % are left alone. Annotations, recognised text and its positions are kept (the aspect ratio doesn't change). Not reversible; the sheet suggests *Duplicate* first.
+
+## Iteration 8: shared files, shadow removal, any-script PDF text
+Implemented (unit/widget-tested; PDF output verified with Apple PDFKit; native code compiled but not yet run on a device):
+- **Open files shared from other apps.** Android: *Share* and *Open with* for PDFs and images (`SEND`, `SEND_MULTIPLE`, `VIEW` on `content://` URIs only; the app's own URIs and `file://` paths are refused). iOS: registered document types, so the app appears under *Open in…* / *Copy to 3dotz Scanner*; iOS puts the file in `Documents/Inbox` (excluded from backup), which the app empties straight away. The files are taken immediately but the import prompt (*New document* / *Add to a document…* / *Cancel*) only appears once the app is unlocked; cancelled or imported copies are deleted, leftovers are purged at the next start.
+- **"No shadow" filter** in the page editor: estimates the paper background at low resolution (max filter + blur) and divides it out, so shadows and uneven light disappear while ink keeps its colour. Limitation: solid colour areas larger than ~4 % of the page (big photos, logos) are partly lightened.
+- **Searchable PDF text in any script.** The OCR layer now uses a glyph-less Type 0 font (Identity-H + ToUnicode, like Tesseract's output) with a ~700-byte generated TrueType program, so Tamil, Arabic, Thai, Chinese, emoji etc. are searchable and copyable in the exported PDF; right-to-left lines are stored in visual order. Verified with PDFKit: extraction and search for Tamil, Arabic, Chinese, accented Latin and emoji, also in AES-256 password-protected PDFs.
+- **Watermarks and text notes in any script.** Text outside Latin-1 is laid out by Flutter with the device's own fonts (correct shaping for Tamil and other complex scripts) and embedded once per document as an image; Latin text still uses vector Helvetica.
+
+Still open:
+- **Tamil OCR.** Neither ML Kit nor Apple Vision recognise Tamil. The only on-device option is Tesseract (`tam` traineddata, a few MB per language, plus a native engine on both platforms: 16 KB alignment on Android, SPM availability on iOS). Decide whether it's worth the size and audit cost.
 
 ## Recommended new features (privacy-first differentiators)
 | Feature | Why |

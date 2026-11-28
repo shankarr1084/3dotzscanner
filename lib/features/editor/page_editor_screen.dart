@@ -340,6 +340,7 @@ class _ToolPanel extends StatelessWidget {
   static const _filterLabels = {
     PageFilter.original: 'Original',
     PageFilter.magicColour: 'Magic colour',
+    PageFilter.removeShadows: 'No shadow',
     PageFilter.greyscale: 'Greyscale',
     PageFilter.blackWhite: 'B&W',
   };

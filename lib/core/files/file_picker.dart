@@ -52,3 +52,26 @@ class FilePicker {
     }
   }
 }
+
+/// Files other apps shared into this one (Android Share / Open with; iOS
+/// Open in / Copy to). The platform keeps private copies until [take]; the
+/// caller imports and then deletes them.
+class IncomingFiles {
+  IncomingFiles() {
+    FilePicker._channel.setMethodCallHandler((call) async {
+      if (call.method == 'incomingAvailable') onAvailable?.call();
+    });
+  }
+
+  /// Called when new files arrive while the app is running.
+  void Function()? onAvailable;
+
+  Future<List<PickedFile>> take() async {
+    final files = await FilePicker._channel
+        .invokeListMethod<Map<Object?, Object?>>('takeIncoming');
+    return [
+      for (final f in files ?? const <Map<Object?, Object?>>[])
+        PickedFile(File(f['path']! as String), f['name'] as String?),
+    ];
+  }
+}

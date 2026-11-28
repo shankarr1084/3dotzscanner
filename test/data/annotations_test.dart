@@ -93,7 +93,9 @@ void main() {
     test('text notes must be Latin-1 for PDF export', () {
       expect(TextNote.isSupportedText('Paid on 22/11'), isTrue);
       expect(TextNote.isSupportedText('Reçu'), isTrue);
-      expect(TextNote.isSupportedText('ok – done'), isFalse);
+      expect(TextNote.isSupportedText('ok – done'), isTrue);
+      expect(TextNote.isSupportedText('கையொப்பம் இங்கே'), isTrue);
+      expect(TextNote.isSupportedText('two\nlines'), isFalse);
       expect(TextNote.isSupportedText('   '), isFalse);
     });
   });

@@ -1,6 +1,7 @@
 import 'package:pdf/pdf.dart';
 
 import '../../data/annotations.dart';
+import 'pdf_text_images.dart';
 
 /// Where BoxFit.contain placed the page image on a PDF page, and the mapping
 /// from normalised image coordinates (origin top-left) to PDF user space
@@ -23,22 +24,36 @@ class PageImageBox {
 
 /// Flattens annotations into the page content as vector graphics: not a
 /// removable annotation layer, so a recipient can't just delete them.
+///
+/// Text notes outside Latin-1 are drawn from [textImages] (see
+/// PdfTextImage); without one, unsupported characters show as "?".
 void paintPdfAnnotations(
   PdfGraphics canvas,
   PageImageBox box,
   PdfFont font,
-  List<Annotation> annotations,
-) {
+  List<Annotation> annotations, {
+  Map<String, PdfImage> textImages = const {},
+  Map<String, PdfTextImage> textImageInfo = const {},
+}) {
+  void paint(Annotation a) =>
+      _paint(canvas, box, font, a, textImages, textImageInfo);
   // Same order as on screen: highlighters under everything else.
   for (final a in annotations) {
-    if (a is InkStroke && a.highlighter) _paint(canvas, box, font, a);
+    if (a is InkStroke && a.highlighter) paint(a);
   }
   for (final a in annotations) {
-    if (!(a is InkStroke && a.highlighter)) _paint(canvas, box, font, a);
+    if (!(a is InkStroke && a.highlighter)) paint(a);
   }
 }
 
-void _paint(PdfGraphics canvas, PageImageBox box, PdfFont font, Annotation a) {
+void _paint(
+  PdfGraphics canvas,
+  PageImageBox box,
+  PdfFont font,
+  Annotation a,
+  Map<String, PdfImage> textImages,
+  Map<String, PdfTextImage> textImageInfo,
+) {
   canvas.saveContext();
   switch (a) {
     case InkStroke():
@@ -57,6 +72,20 @@ void _paint(PdfGraphics canvas, PageImageBox box, PdfFont font, Annotation a) {
         ..setLineJoin(PdfLineJoin.round);
       _smoothPath(canvas, a.points, box.x, box.y);
       canvas.strokePath();
+    case TextNote() when textImages.containsKey(PdfTextImage.noteKey(a)):
+      final key = PdfTextImage.noteKey(a);
+      final info = textImageInfo[key]!;
+      // Same layout as on screen: top-left at the note position, the
+      // image's font size scaled to the note's.
+      final scale = a.size * box.h / info.fontPx;
+      final w = info.width * scale, h = info.height * scale;
+      canvas.drawImage(
+        textImages[key]!,
+        box.x(a.position.x),
+        box.y(a.position.y) - h,
+        w,
+        h,
+      );
     case TextNote():
       final size = a.size * box.h;
       final text = String.fromCharCodes(
