@@ -15,7 +15,7 @@ Run the commands from the project folder: `cd ~/IdeaProjects/3dotzscanner`.
 ## 0. Before the first release (once)
 
 1. **Final app ID.** It is `com.threedotz.scanner` on both platforms. It can never change after the first upload, so confirm it now. To change it: `applicationId` in `android/app/build.gradle.kts` (and `namespace` plus the Kotlin package folder), and `PRODUCT_BUNDLE_IDENTIFIER` in Xcode.
-2. **Version.** `pubspec.yaml` → `version: 0.1.0+1`. The part before `+` is what users see; the number after `+` must go up with every upload (Android `versionCode`, iOS build number). For the first public release use e.g. `1.0.0+1`.
+2. **Version.** `pubspec.yaml` → `version: 1.0.0+1`. The part before `+` is what users see (Android `versionName`, iOS version); the number after `+` must go up with every upload (Android `versionCode`, iOS build number), even for a rejected or test build. Next upload: `1.0.0+2`, or e.g. `1.0.1+2` for a bug-fix release.
 3. **App icon.** A simple placeholder (document in a scanner viewfinder, app blue) is in place for every size: Android legacy + adaptive + themed icon, all iOS sizes (no alpha, as Apple requires), and `docs/store/play-icon-512.png` for the Play listing. It is drawn by `tool/generate_icons.dart`; change colours there and run `dart run tool/generate_icons.dart`. To use a designer's icon instead, replace the PNGs (iOS: no transparency) and delete the script.
 4. **Privacy policy URL.** Both stores require one. A draft is in `docs/PRIVACY_POLICY.md`; review it, add your contact email, and publish it (e.g. GitHub Pages or your website).
 5. **Run the checks** (same as CI):
