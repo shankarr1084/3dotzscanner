@@ -49,7 +49,7 @@ jobs:
             echo "::error::Release manifest requests network access"; exit 1
           fi
       - name: Keep symbols for crash de-obfuscation (never shipped)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-symbols-${{ github.ref_name }}
           path: |
