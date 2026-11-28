@@ -15,14 +15,18 @@ class EditorArgs {
     required this.image,
     required this.pageNumber,
     required this.pageCount,
+    this.replacing = false,
   });
 
   final Uint8List image;
   final int pageNumber;
   final int pageCount;
+
+  /// Editing a page that is already saved (not a fresh scan).
+  final bool replacing;
 }
 
-enum _Tool { crop, filter, adjust }
+enum _Tool { crop, filter, adjust, redact }
 
 /// Edits one page. Pops with the processed JPEG, or null if the user discards
 /// the scan.
@@ -91,12 +95,17 @@ class _PageEditorScreenState extends ConsumerState<PageEditorScreen> {
   }
 
   void _rotate() => _update(
-    // The crop rectangle is relative to the rotated image, so reset it.
+    // The crop rectangle is relative to the rotated image, so reset it;
+    // redaction boxes turn with the page.
     _params.copyWith(
       quarterTurns: (_params.quarterTurns + 1) % 4,
       crop: NormalizedRect.full,
+      redactions: [for (final r in _params.redactions) r.rotatedClockwise()],
     ),
   );
+
+  void _setRedactions(List<NormalizedRect> r) =>
+      _update(_params.copyWith(redactions: r));
 
   Future<void> _done() async {
     setState(() => _saving = true);
@@ -118,8 +127,14 @@ class _PageEditorScreenState extends ConsumerState<PageEditorScreen> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Discard this scan?'),
-        content: const Text('Pages from this scan will not be saved.'),
+        title: Text(
+          widget.args.replacing ? 'Discard changes?' : 'Discard this scan?',
+        ),
+        content: Text(
+          widget.args.replacing
+              ? 'The page stays as it was.'
+              : 'Pages from this scan will not be saved.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -147,7 +162,7 @@ class _PageEditorScreenState extends ConsumerState<PageEditorScreen> {
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            tooltip: 'Discard scan',
+            tooltip: args.replacing ? 'Discard changes' : 'Discard scan',
             icon: const Icon(Icons.close),
             onPressed: _saving ? null : _confirmDiscard,
           ),
@@ -187,6 +202,10 @@ class _PageEditorScreenState extends ConsumerState<PageEditorScreen> {
                           onChanged: (r) => setState(
                             () => _params = _params.copyWith(crop: r),
                           ),
+                          onRedact: _tool == _Tool.redact
+                              ? (r) =>
+                                    _setRedactions([..._params.redactions, r])
+                              : null,
                         ),
                 ),
               ),
@@ -206,6 +225,9 @@ class _PageEditorScreenState extends ConsumerState<PageEditorScreen> {
                     brightness: _brightness,
                     contrast: _contrast,
                   ),
+                ),
+                onUndoRedaction: () => _setRedactions(
+                  _params.redactions.sublist(0, _params.redactions.length - 1),
                 ),
               ),
               _ToolBar(
@@ -280,6 +302,12 @@ class _ToolBar extends StatelessWidget {
             () => onSelect(_Tool.adjust),
             selected == _Tool.adjust,
           ),
+          tool(
+            Icons.format_strikethrough,
+            'Redact',
+            () => onSelect(_Tool.redact),
+            selected == _Tool.redact,
+          ),
         ],
       ),
     );
@@ -297,6 +325,7 @@ class _ToolPanel extends StatelessWidget {
     required this.onBrightness,
     required this.onContrast,
     required this.onAdjustEnd,
+    required this.onUndoRedaction,
   });
 
   final _Tool? tool;
@@ -306,6 +335,7 @@ class _ToolPanel extends StatelessWidget {
   final VoidCallback onResetCrop;
   final ValueChanged<double> onBrightness, onContrast;
   final VoidCallback onAdjustEnd;
+  final VoidCallback onUndoRedaction;
 
   static const _filterLabels = {
     PageFilter.original: 'Original',
@@ -342,6 +372,20 @@ class _ToolPanel extends StatelessWidget {
               ),
           ],
         ),
+      ),
+      _Tool.redact => Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Drag over anything to black it out. The covered pixels are '
+              'removed from the saved page.',
+            ),
+          ),
+          TextButton(
+            onPressed: params.redactions.isEmpty ? null : onUndoRedaction,
+            child: const Text('Undo'),
+          ),
+        ],
       ),
       _Tool.adjust => Column(
         mainAxisSize: MainAxisSize.min,

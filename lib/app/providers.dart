@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,10 +45,66 @@ class DocumentSearch extends Notifier<String> {
   void set(String query) => state = query;
 }
 
+/// Order of the document list; remembered in the encrypted settings.
+final documentSortProvider =
+    NotifierProvider<DocumentSortSetting, DocumentSort>(
+      DocumentSortSetting.new,
+    );
+
+class DocumentSortSetting extends Notifier<DocumentSort> {
+  bool _chosen = false;
+
+  @override
+  DocumentSort build() {
+    unawaited(_load());
+    return DocumentSort.modified;
+  }
+
+  Future<void> _load() async {
+    final saved = await ref
+        .read(settingsRepositoryProvider)
+        .read(SettingKeys.documentSort);
+    if (!_chosen && saved != null) state = DocumentSort.byName(saved);
+  }
+
+  Future<void> set(DocumentSort sort) async {
+    _chosen = true;
+    state = sort;
+    await ref
+        .read(settingsRepositoryProvider)
+        .write(SettingKeys.documentSort, sort.name);
+  }
+}
+
+/// Tag the document list is filtered by; null shows everything.
+final documentTagFilterProvider = NotifierProvider<DocumentTagFilter, String?>(
+  DocumentTagFilter.new,
+);
+
+class DocumentTagFilter extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String? tag) => state = tag;
+}
+
 final documentListProvider = StreamProvider.autoDispose<List<DocumentSummary>>(
   (ref) => ref
       .watch(documentStoreProvider)
-      .watchAll(query: ref.watch(documentSearchProvider)),
+      .watchAll(
+        query: ref.watch(documentSearchProvider),
+        sort: ref.watch(documentSortProvider),
+        tag: ref.watch(documentTagFilterProvider),
+      ),
+);
+
+/// Every tag in use, for the filter chips on the home screen.
+final allTagsProvider = StreamProvider.autoDispose<List<String>>(
+  (ref) => ref.watch(documentStoreProvider).watchAllTags(),
+);
+
+/// Documents in the recycle bin.
+final trashProvider = StreamProvider.autoDispose<List<DocumentSummary>>(
+  (ref) => ref.watch(documentStoreProvider).watchTrash(),
 );
 
 final documentProvider = StreamProvider.autoDispose

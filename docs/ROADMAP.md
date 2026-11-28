@@ -37,13 +37,34 @@ Not done yet / limits:
 - The PDF text layer is Latin-1 only (built-in font); other scripts stay searchable inside the app.
 - Re-running OCR on a page (e.g. after a failure) is not exposed in the UI.
 
+## Iteration 5: feature gaps vs. a full CamScanner-class app
+Implemented (not yet tested on a device):
+- **Edit a saved page**: page viewer → Edit (crop, rotate, filter, adjust, redact). The page is replaced at the same position and its text is recognised again. Annotations are removed after confirmation, because they would no longer line up.
+- **True redaction**: editor tool that burns opaque black boxes into the saved pixels (applied last, after filters, so they stay black). The unredacted blob is deleted and the page is re-OCR'd, so redacted words leave the search index.
+- **Recycle bin** (schema v4, `documents.deleted_at`): deleting a document moves it to *Recently deleted* with an Undo snackbar; restore or erase from there; entries older than 30 days are purged at startup. Trashed documents stay encrypted, are hidden from search, and are left out of backups.
+- **Home organisation**: sort by last modified / date created / name (remembered in the encrypted settings); filter by tag (chips; tags on a document are tappable); long-press multi-select to merge or delete several documents.
+- **More ways to share**: a share chooser for PDF, every page as JPG (one share sheet, multiple files), or the recognised text as a .txt; *Copy all text* via the sensitive clipboard.
+- **Duplicate document** (every blob re-encrypted under a new key, text/annotations/tags copied).
+- **Re-run OCR** on a page ("Recognise again" in the text sheet).
+- **ID-card layout** in PDF export: two scans per A4/Letter sheet, each at real ID-1 size (85.6 × 54 mm), for photocopy-style KYC submissions.
+
+Still missing compared with CamScanner (deliberately deferred):
+| Feature | Why deferred / what it needs |
+|---|---|
+| Import existing PDFs / images from Files | Needs a PDF renderer (`pdfrx`/PDFium: native lib, 16 KB alignment check) and a multi-file picker in the native `files` channel. |
+| Print | `printing` plugin (check SPM support and that it adds no network permission), or a native print channel. iOS share sheet already offers Print for PDFs. |
+| QR / barcode scanning | `google_mlkit_barcode_scanning` (ADR library map); needs device testing. |
+| Compress a document in place | Export presets only affect the shared PDF. |
+| PDF → Word/Excel, translation, cloud sync | Need server-side or large on-device models; conflict with the no-network design. |
+| Book mode (split a two-page spread) | Could reuse the crop pipeline; low priority. |
+
 ## Recommended new features (privacy-first differentiators)
 | Feature | Why |
 |---|---|
 | **Hardware-backed keys** (`HardwareKeyWrapper`) | The key never enters app memory. The highest-value security upgrade. |
-| **True redaction** | Remove the pixels/text under a black box, not just draw over it. Essential for sharing IDs. |
+| **True redaction** ✅ | Remove the pixels/text under a black box, not just draw over it. Essential for sharing IDs. Implemented in iteration 5 (editor → Redact). |
 | **Share watermark** ("Shared with X, date") | Limits misuse of ID or KYC copies. |
-| **ID-card mode** | Front and back on one A4 page. |
+| **ID-card mode** ✅ | Front and back on one A4 page. Implemented in iteration 5 as a PDF export layout. |
 | **Encrypted export/backup** ✅ | Password-protected archive (Argon2id + AES-GCM). Fixes the device-bound data-loss risk without any cloud. Implemented: `.3dzbak` v1 (`features/backup/backup_format.dart`), restore skips documents already present. |
 | **Panic wipe** ✅ | Deletes the KEK; every document is crypto-shredded instantly. Implemented: Settings → Erase all data (hold to confirm), crash-safe via a wipe marker; also offered when the key is unavailable at startup. |
 | **Local share history** | A local, encrypted list of share events, so the user can see what they shared and when. |

@@ -67,4 +67,88 @@ void main() {
       throwsA(isA<ImageDecodeException>()),
     );
   });
+
+  group('redaction', () {
+    img.Image white(int w, int h) {
+      final image = img.Image(width: w, height: h);
+      for (final p in image) {
+        p.setRgb(250, 250, 250);
+      }
+      return image;
+    }
+
+    test('blacks out the box and leaves the rest', () {
+      final out = ImageOps.applyToImage(
+        white(100, 100),
+        const EditParams(redactions: [NormalizedRect(0.2, 0.2, 0.5, 0.4)]),
+      );
+      expect(out.getPixel(30, 30).r, 0);
+      expect(out.getPixel(49, 39).r, 0);
+      expect(out.getPixel(10, 10).r, 250);
+      expect(out.getPixel(60, 30).r, 250);
+    });
+
+    test('stays black after filters and brightness', () {
+      for (final filter in PageFilter.values) {
+        final out = ImageOps.applyToImage(
+          white(80, 80),
+          EditParams(
+            filter: filter,
+            brightness: 1,
+            redactions: const [NormalizedRect(0, 0, 0.5, 0.5)],
+          ),
+        );
+        expect(out.getPixel(10, 10).r, 0, reason: filter.name);
+      }
+    });
+
+    test('box is mapped into the crop', () {
+      // Crop to the right half; the box covers x 0.6..0.8 of the full image,
+      // i.e. 0.2..0.6 of the cropped one.
+      final out = ImageOps.applyToImage(
+        white(100, 50),
+        const EditParams(
+          crop: NormalizedRect(0.5, 0, 1, 1),
+          redactions: [NormalizedRect(0.6, 0, 0.8, 1)],
+        ),
+      );
+      expect(out.width, 50);
+      expect(out.getPixel(15, 25).r, 0);
+      expect(out.getPixel(5, 25).r, 250);
+      expect(out.getPixel(35, 25).r, 250);
+    });
+
+    test('box outside the crop is ignored', () {
+      expect(
+        const NormalizedRect(
+          0,
+          0,
+          0.2,
+          0.2,
+        ).relativeTo(const NormalizedRect(0.5, 0.5, 1, 1)),
+        isNull,
+      );
+    });
+
+    test('rotating the box follows a clockwise page turn', () {
+      // Top-left corner of a page ends up top-right after turning clockwise.
+      final r = const NormalizedRect(0, 0, 0.2, 0.1).rotatedClockwise();
+      expect([r.left, r.top, r.right, r.bottom], [0.9, 0, 1, 0.2]);
+
+      final src = white(40, 20);
+      final rotatedFirst = ImageOps.applyToImage(
+        src,
+        EditParams(quarterTurns: 1, redactions: [r]),
+      );
+      expect(rotatedFirst.getPixel(19, 0).r, 0); // top-right is black
+      expect(rotatedFirst.getPixel(0, 0).r, 250);
+    });
+
+    test('isIdentity is false with redactions', () {
+      expect(
+        const EditParams(redactions: [NormalizedRect(0, 0, 1, 1)]).isIdentity,
+        isFalse,
+      );
+    });
+  });
 }

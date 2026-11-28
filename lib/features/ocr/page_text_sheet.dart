@@ -133,9 +133,22 @@ class _PageTextSheet extends ConsumerWidget {
                   ),
                 ),
               const SizedBox(height: 8),
-              Text(
-                'Recognised on this device. It may contain mistakes.',
-                style: theme.textTheme.bodySmall,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Recognised on this device. It may contain mistakes.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  if (page.ocrStatus != OcrStatus.pending)
+                    TextButton.icon(
+                      onPressed: () =>
+                          ref.read(documentStoreProvider).retryOcr(page.id),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Recognise again'),
+                    ),
+                ],
               ),
             ],
           ),

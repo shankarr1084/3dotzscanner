@@ -36,9 +36,9 @@ void main() {
 
   test('shares decrypted content, then deletes it', () async {
     File? seen;
-    final svc = service((file, _, _) async {
-      seen = file;
-      expect(file.readAsBytesSync(), payload);
+    final svc = service((files, _, _) async {
+      seen = files.single;
+      expect(seen!.readAsBytesSync(), payload);
     });
     await svc.share(id, fileName: 'Invoice.pdf');
     svc.dispose();
@@ -57,10 +57,10 @@ void main() {
 
   test('resume does not purge while a share is in flight', () async {
     late ShareService svc;
-    svc = service((file, _, _) async {
+    svc = service((files, _, _) async {
       File('${platformDir.path}/copy.pdf').writeAsBytesSync([1, 2, 3]);
       await svc.onAppResumed(); // e.g. iOS bounce while the sheet is open
-      expect(file.existsSync(), isTrue);
+      expect(files.single.existsSync(), isTrue);
       expect(platformDir.listSync(), isNotEmpty);
     });
     await svc.share(id, fileName: 'a.pdf');
@@ -69,6 +69,32 @@ void main() {
     svc.dispose();
     expect(platformDir.listSync(), isEmpty);
   });
+
+  test(
+    'shares several pages at once with unique names, then deletes them',
+    () async {
+      final second = await repo.save(Uint8List.fromList([9, 9, 9]));
+      List<File>? seen;
+      final svc = service((files, mime, _) async {
+        seen = files;
+        expect(mime, 'image/jpeg');
+        expect(files[0].readAsBytesSync(), payload);
+        expect(files[1].readAsBytesSync(), [9, 9, 9]);
+      });
+      await svc.shareMany([
+        (id: id, fileName: 'Page.jpg'),
+        (id: second, fileName: 'Page.jpg'),
+      ], mimeType: 'image/jpeg');
+      svc.dispose();
+
+      expect(seen!.map((f) => f.uri.pathSegments.last), [
+        'Page.jpg',
+        '2-Page.jpg',
+      ]);
+      expect(seen!.any((f) => f.existsSync()), isFalse);
+      expect(tempDir.listSync(), isEmpty);
+    },
+  );
 
   test('sanitises file names', () {
     expect(ShareService.sanitizeFileName('../../etc/passwd'), '_.._etc_passwd');

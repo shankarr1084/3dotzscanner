@@ -19,6 +19,7 @@ class DocumentSummary {
     required this.pageCount,
     required this.coverThumbnailId,
     this.matchSnippet,
+    this.deletedAt,
   });
 
   final String id;
@@ -28,12 +29,29 @@ class DocumentSummary {
   final int pageCount;
   final String? coverThumbnailId;
 
+  /// When the document was moved to the recycle bin (trash listing only).
+  final DateTime? deletedAt;
+
   /// When searching: an excerpt of matching page text, if the match came
   /// from recognised text rather than the title.
   final String? matchSnippet;
 }
 
 enum OcrStatus { pending, done, failed }
+
+/// Order of the document list.
+enum DocumentSort {
+  modified('Last modified', 'd.updated_at DESC'),
+  created('Date created', 'd.created_at DESC'),
+  name('Name (A–Z)', 'd.title COLLATE NOCASE ASC, d.created_at DESC');
+
+  const DocumentSort(this.label, this.orderBy);
+  final String label;
+  final String orderBy;
+
+  static DocumentSort byName(String? name) =>
+      values.where((s) => s.name == name).firstOrNull ?? modified;
+}
 
 class PageInfo {
   const PageInfo({
@@ -59,6 +77,7 @@ class DocumentDetail {
     required this.updatedAt,
     required this.pages,
     required this.tags,
+    this.inTrash = false,
   });
 
   final String id;
@@ -67,6 +86,7 @@ class DocumentDetail {
   final DateTime updatedAt;
   final List<PageInfo> pages;
   final List<String> tags;
+  final bool inTrash;
 }
 
 /// Documents = encrypted page blobs ([DocumentRepository]) + the encrypted
@@ -91,54 +111,97 @@ class DocumentStore {
   static const maxTitleLength = 200;
   static const maxTagLength = 40;
 
+  /// How long deleted documents stay in the recycle bin.
+  static const trashRetention = Duration(days: 30);
+
   // ---- queries -------------------------------------------------------------
 
-  /// Newest first. [query] matches titles (substring) and recognised page
-  /// text (full-text, word prefixes, accent-insensitive).
-  Stream<List<DocumentSummary>> watchAll({String query = ''}) {
+  /// Documents not in the recycle bin, in [sort] order (newest first by
+  /// default). [query] matches titles (substring) and recognised page text
+  /// (full-text, word prefixes, accent-insensitive). [tag] limits the list to
+  /// documents with that tag.
+  Stream<List<DocumentSummary>> watchAll({
+    String query = '',
+    DocumentSort sort = DocumentSort.modified,
+    String? tag,
+  }) {
     final q = query.trim();
     final fts = ftsQuery(q);
-    final where = q.isEmpty
-        ? ''
-        : "WHERE d.title LIKE ? ESCAPE '\\' "
-              "${fts == null ? '' : 'OR d.id IN (SELECT document_id FROM page_text WHERE page_text MATCH ?) '}";
-    return _db
-        .customSelect(
-          'SELECT d.id, d.title, d.created_at, d.updated_at, '
-          '(SELECT COUNT(*) FROM pages p WHERE p.document_id = d.id) '
-          'AS page_count, '
-          '(SELECT p.thumbnail_id FROM pages p WHERE p.document_id = d.id '
-          'ORDER BY p.position LIMIT 1) AS cover, '
-          '${fts == null ? 'NULL' : "(SELECT snippet(page_text, 0, '', '', '…', 8) FROM page_text WHERE page_text MATCH ? AND document_id = d.id LIMIT 1)"} '
-          'AS snippet '
-          'FROM documents d '
-          '$where'
-          'ORDER BY d.updated_at DESC',
-          variables: [
-            if (fts != null) Variable.withString(fts),
-            if (q.isNotEmpty) Variable.withString('%${_escapeLike(q)}%'),
-            if (fts != null) Variable.withString(fts),
-          ],
-          // page_text is not a drift table; saveOcr also updates `pages`, so
-          // the stream refreshes when text is indexed.
-          readsFrom: {_db.documents, _db.pages},
-        )
-        .watch()
-        .map(
-          (rows) => [
-            for (final r in rows)
-              DocumentSummary(
-                id: r.read<String>('id'),
-                title: r.read<String>('title'),
-                createdAt: r.read<DateTime>('created_at'),
-                updatedAt: r.read<DateTime>('updated_at'),
-                pageCount: r.read<int>('page_count'),
-                coverThumbnailId: r.readNullable<String>('cover'),
-                matchSnippet: r.readNullable<String>('snippet'),
-              ),
-          ],
-        );
+    final conditions = [
+      'd.deleted_at IS NULL',
+      if (q.isNotEmpty)
+        "(d.title LIKE ? ESCAPE '\\' "
+            "${fts == null ? '' : 'OR d.id IN (SELECT document_id FROM page_text WHERE page_text MATCH ?)'})",
+      if (tag != null) 'd.id IN (SELECT document_id FROM tags WHERE tag = ?)',
+    ];
+    return _summaries(
+      where: conditions.join(' AND '),
+      orderBy: sort.orderBy,
+      snippetQuery: fts,
+      variables: [
+        if (fts != null) Variable.withString(fts),
+        if (q.isNotEmpty) Variable.withString('%${_escapeLike(q)}%'),
+        if (fts != null) Variable.withString(fts),
+        if (tag != null) Variable.withString(tag),
+      ],
+    );
   }
+
+  /// Documents in the recycle bin, most recently deleted first.
+  Stream<List<DocumentSummary>> watchTrash() => _summaries(
+    where: 'd.deleted_at IS NOT NULL',
+    orderBy: 'd.deleted_at DESC',
+    variables: const [],
+  );
+
+  /// Every tag used by a document outside the recycle bin, sorted.
+  Stream<List<String>> watchAllTags() => _db
+      .customSelect(
+        'SELECT DISTINCT t.tag FROM tags t JOIN documents d '
+        'ON d.id = t.document_id WHERE d.deleted_at IS NULL ORDER BY t.tag',
+        readsFrom: {_db.tags, _db.documents},
+      )
+      .watch()
+      .map((rows) => [for (final r in rows) r.read<String>('tag')]);
+
+  Stream<List<DocumentSummary>> _summaries({
+    required String where,
+    required String orderBy,
+    required List<Variable> variables,
+    String? snippetQuery,
+  }) => _db
+      .customSelect(
+        'SELECT d.id, d.title, d.created_at, d.updated_at, d.deleted_at, '
+        '(SELECT COUNT(*) FROM pages p WHERE p.document_id = d.id) '
+        'AS page_count, '
+        '(SELECT p.thumbnail_id FROM pages p WHERE p.document_id = d.id '
+        'ORDER BY p.position LIMIT 1) AS cover, '
+        '${snippetQuery == null ? 'NULL' : "(SELECT snippet(page_text, 0, '', '', '…', 8) FROM page_text WHERE page_text MATCH ? AND document_id = d.id LIMIT 1)"} '
+        'AS snippet '
+        'FROM documents d '
+        'WHERE $where '
+        'ORDER BY $orderBy',
+        variables: variables,
+        // page_text is not a drift table; saveOcr also updates `pages`, so
+        // the stream refreshes when text is indexed.
+        readsFrom: {_db.documents, _db.pages, _db.tags},
+      )
+      .watch()
+      .map(
+        (rows) => [
+          for (final r in rows)
+            DocumentSummary(
+              id: r.read<String>('id'),
+              title: r.read<String>('title'),
+              createdAt: r.read<DateTime>('created_at'),
+              updatedAt: r.read<DateTime>('updated_at'),
+              deletedAt: r.readNullable<DateTime>('deleted_at'),
+              pageCount: r.read<int>('page_count'),
+              coverThumbnailId: r.readNullable<String>('cover'),
+              matchSnippet: r.readNullable<String>('snippet'),
+            ),
+        ],
+      );
 
   /// FTS5 MATCH expression for user input: every word must match as a
   /// prefix. Each word is quoted, so FTS operators in the input (AND, NEAR,
@@ -183,6 +246,7 @@ class DocumentStore {
             ),
         ],
         tags: [for (final t in tags) t.tag],
+        inTrash: doc.deletedAt != null,
       );
     });
   }
@@ -312,6 +376,209 @@ class DocumentStore {
     if (removedDocument) SafeLogger.event('document_removed_last_page');
   }
 
+  // ---- recycle bin -----------------------------------------------------------
+
+  /// Moves documents to the recycle bin. They disappear from [watchAll] and
+  /// stay encrypted until restored, deleted, or purged after [trashRetention].
+  Future<void> moveToTrash(Iterable<String> ids) => _db.transaction(() async {
+    final now = _now();
+    for (final id in ids) {
+      await (_db.update(_db.documents)
+            ..where((d) => d.id.equals(id) & d.deletedAt.isNull()))
+          .write(DocumentsCompanion(deletedAt: Value(now)));
+    }
+  });
+
+  /// Takes documents back out of the recycle bin.
+  Future<void> restoreFromTrash(Iterable<String> ids) =>
+      _db.transaction(() async {
+        for (final id in ids) {
+          await (_db.update(_db.documents)..where((d) => d.id.equals(id)))
+              .write(const DocumentsCompanion(deletedAt: Value(null)));
+        }
+      });
+
+  /// Permanently deletes every document in the recycle bin.
+  Future<int> emptyTrash() =>
+      _purgeTrashWhere(_db.documents.deletedAt.isNotNull());
+
+  /// Permanently deletes documents that have been in the recycle bin for
+  /// longer than [trashRetention]. Call at startup.
+  Future<int> purgeExpiredTrash() => _purgeTrashWhere(
+    _db.documents.deletedAt.isSmallerThanValue(_now().subtract(trashRetention)),
+  );
+
+  Future<int> _purgeTrashWhere(Expression<bool> condition) async {
+    final rows = await (_db.select(
+      _db.documents,
+    )..where((_) => condition)).get();
+    for (final d in rows) {
+      await delete(d.id);
+    }
+    return rows.length;
+  }
+
+  // ---- page editing ------------------------------------------------------------
+
+  /// Replaces page [oldPageId] of [documentId] with the already-encrypted
+  /// image [newPageId] (e.g. the page re-cropped or redacted), at the same
+  /// position. Text is recognised again, so redacted words leave the search
+  /// index. Annotations are dropped unless [keepAnnotations] (they are
+  /// positioned relative to the old image). The old blobs are deleted.
+  Future<void> replacePage(
+    String documentId,
+    String oldPageId,
+    String newPageId, {
+    bool keepAnnotations = false,
+  }) async {
+    final thumbs = await _thumbnailsFor([newPageId]);
+    PageRow? old;
+    try {
+      await _db.transaction(() async {
+        old = await (_db.select(
+          _db.pages,
+        )..where((p) => p.id.equals(oldPageId))).getSingleOrNull();
+        final page = old;
+        if (page == null || page.documentId != documentId) {
+          throw StateError('page not in document');
+        }
+        // Deleting the row also removes its text from page_text (trigger).
+        await (_db.delete(
+          _db.pages,
+        )..where((p) => p.id.equals(oldPageId))).go();
+        await _db
+            .into(_db.pages)
+            .insert(
+              PagesCompanion.insert(
+                id: newPageId,
+                documentId: documentId,
+                position: page.position,
+                thumbnailId: Value(thumbs.single),
+                annotations: Value(keepAnnotations ? page.annotations : null),
+              ),
+            );
+        await _touch(documentId);
+      });
+    } catch (_) {
+      await _deleteBlobs(thumbs.whereType<String>());
+      rethrow;
+    }
+    await _deleteBlobs([oldPageId, ?old?.thumbnailId]);
+  }
+
+  /// Queues [pageId] for text recognition again (e.g. after a failure).
+  Future<void> retryOcr(String pageId) => _db.transaction(() async {
+    await _db.customStatement('DELETE FROM page_text WHERE page_id = ?', [
+      pageId,
+    ]);
+    await (_db.update(_db.pages)..where((p) => p.id.equals(pageId))).write(
+      PagesCompanion(
+        ocrStatus: Value(OcrStatus.pending.index),
+        ocrLines: const Value(null),
+      ),
+    );
+  });
+
+  /// Copies document [id] (pages, thumbnails, text, annotations and tags)
+  /// into a new document and returns its id. Every blob is re-encrypted
+  /// under a new key, so the copies are independent.
+  Future<String> duplicate(String id, {String? title}) async {
+    final source = await (_db.select(
+      _db.documents,
+    )..where((d) => d.id.equals(id))).getSingle();
+    final pages = await _pagesOf(id);
+    final tags = await (_db.select(
+      _db.tags,
+    )..where((t) => t.documentId.equals(id))).get();
+    final created = <String>[];
+    final copies = <(PageRow, String, String?, String?)>[];
+    try {
+      for (final p in pages) {
+        final page = await _copyBlob(p.id);
+        created.add(page);
+        final thumb = p.thumbnailId == null
+            ? null
+            : await _copyBlob(p.thumbnailId!);
+        if (thumb != null) created.add(thumb);
+        copies.add((p, page, thumb, await readPageText(p.id)));
+      }
+      final newDocId = newId();
+      final now = _now();
+      await _db.transaction(() async {
+        await _db
+            .into(_db.documents)
+            .insert(
+              DocumentsCompanion.insert(
+                id: newDocId,
+                title: cleanTitle(title ?? '${source.title} (copy)'),
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+        for (final t in tags) {
+          await _db
+              .into(_db.tags)
+              .insert(TagsCompanion.insert(documentId: newDocId, tag: t.tag));
+        }
+        for (final (p, pageId, thumbId, text) in copies) {
+          await _db
+              .into(_db.pages)
+              .insert(
+                PagesCompanion.insert(
+                  id: pageId,
+                  documentId: newDocId,
+                  position: p.position,
+                  thumbnailId: Value(thumbId),
+                  ocrStatus: Value(
+                    p.ocrStatus == OcrStatus.done.index && text == null
+                        ? OcrStatus.pending.index
+                        : p.ocrStatus,
+                  ),
+                  ocrLines: Value(p.ocrLines),
+                  annotations: Value(p.annotations),
+                ),
+              );
+          if (text != null) {
+            await _db.customStatement(
+              'INSERT INTO page_text (body, page_id, document_id) '
+              'VALUES (?, ?, ?)',
+              [text, pageId, newDocId],
+            );
+          }
+        }
+      });
+      return newDocId;
+    } catch (_) {
+      await _deleteBlobs(created);
+      rethrow;
+    }
+  }
+
+  Future<String> _copyBlob(String blobId) async {
+    final bytes = await _blobs.read(blobId);
+    try {
+      return await _blobs.save(bytes);
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  /// Recognised text of every page of document [id], in page order, with a
+  /// heading per page. Pages without text are noted as such.
+  Future<String> readDocumentText(String id) async {
+    final pages = await _pagesOf(id);
+    final out = StringBuffer();
+    for (final p in pages) {
+      final text = (await readPageText(p.id))?.trim();
+      if (pages.length > 1) {
+        if (out.isNotEmpty) out.writeln();
+        out.writeln('--- Page ${p.position + 1} ---');
+      }
+      out.writeln(text == null || text.isEmpty ? '(no recognised text)' : text);
+    }
+    return out.toString();
+  }
+
   // ---- recognised text (iteration 4) ---------------------------------------
 
   /// Number of pages still waiting for OCR; emits on every change.
@@ -393,8 +660,11 @@ class DocumentStore {
 
   /// Everything needed to rebuild the index elsewhere, as JSON-able maps.
   /// Blob ids refer to the blobs that BackupService writes alongside.
+  /// Documents in the recycle bin are left out.
   Future<List<Map<String, Object?>>> backupManifest() async {
-    final docs = await _db.select(_db.documents).get();
+    final docs = await (_db.select(
+      _db.documents,
+    )..where((d) => d.deletedAt.isNull())).get();
     final out = <Map<String, Object?>>[];
     for (final d in docs) {
       final pages = await _pagesOf(d.id);

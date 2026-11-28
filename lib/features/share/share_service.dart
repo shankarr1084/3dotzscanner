@@ -12,7 +12,7 @@ import '../../data/document_repository.dart';
 /// [origin] is the global rect of the control that started the share. iPad
 /// requires it to anchor the share popover; iPhone and Android ignore it.
 typedef Sharer =
-    Future<void> Function(File file, String mimeType, Rect? origin);
+    Future<void> Function(List<File> files, String mimeType, Rect? origin);
 
 /// Decrypt on the fly -> hand to the OS share sheet -> delete.
 ///
@@ -46,13 +46,13 @@ class ShareService {
   Timer? _ttlTimer;
 
   static Future<void> _defaultSharer(
-    File file,
+    List<File> files,
     String mimeType,
     Rect? origin,
   ) async {
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(file.path, mimeType: mimeType)],
+        files: [for (final f in files) XFile(f.path, mimeType: mimeType)],
         sharePositionOrigin: origin,
       ),
     );
@@ -71,6 +71,37 @@ class ShareService {
     origin,
     (plain) => _repo.decryptToFile(id, plain),
   );
+
+  /// Shares several encrypted blobs at once (e.g. every page as an image),
+  /// with the same cleanup as [share]. File names are made unique.
+  Future<void> shareMany(
+    List<({String id, String fileName})> items, {
+    required String mimeType,
+    Rect? origin,
+  }) async {
+    if (items.isEmpty) return;
+    final dir = Directory('${_tempDir.path}/${_randomName()}');
+    await dir.create(recursive: true);
+    _inFlight++;
+    try {
+      final used = <String>{};
+      final files = <File>[];
+      for (final item in items) {
+        var name = sanitizeFileName(item.fileName);
+        for (var n = 2; !used.add(name); n++) {
+          name = sanitizeFileName('$n-${item.fileName}');
+        }
+        final plain = File('${dir.path}/$name');
+        await _repo.decryptToFile(item.id, plain);
+        files.add(plain);
+      }
+      await _sharer(files, mimeType, origin);
+    } finally {
+      _inFlight--;
+      await _deleteQuietly(dir);
+      _scheduleTtlPurge();
+    }
+  }
 
   /// Shares in-memory [bytes] (e.g. a freshly built PDF) as [fileName], with
   /// the same temp-file cleanup as [share].
@@ -107,13 +138,17 @@ class ShareService {
     _inFlight++;
     try {
       await write(plain);
-      await _sharer(plain, mimeType, origin);
+      await _sharer([plain], mimeType, origin);
     } finally {
       _inFlight--;
       await _deleteQuietly(dir);
-      _ttlTimer?.cancel();
-      _ttlTimer = Timer(platformCopyTtl, () => unawaited(_purgeIfIdle()));
+      _scheduleTtlPurge();
     }
+  }
+
+  void _scheduleTtlPurge() {
+    _ttlTimer?.cancel();
+    _ttlTimer = Timer(platformCopyTtl, () => unawaited(_purgeIfIdle()));
   }
 
   /// Call on AppLifecycleState.resumed.

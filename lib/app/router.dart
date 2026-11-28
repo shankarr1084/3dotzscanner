@@ -7,6 +7,7 @@ import '../features/documents/document_detail_screen.dart';
 import '../features/documents/documents_screen.dart';
 import '../features/documents/page_viewer_screen.dart';
 import '../features/documents/reorder_pages_screen.dart';
+import '../features/documents/trash_screen.dart';
 import '../features/editor/page_editor_screen.dart';
 import '../features/settings/settings_screen.dart';
 
@@ -48,6 +49,10 @@ final routerProvider = Provider<GoRouter>((ref) {
                 ],
               ),
             ],
+          ),
+          GoRoute(
+            path: 'trash',
+            builder: (context, state) => const TrashScreen(),
           ),
           GoRoute(
             path: 'settings',

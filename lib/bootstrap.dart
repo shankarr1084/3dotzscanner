@@ -102,6 +102,7 @@ Future<void> _startSession() async {
   );
   await share.purge(); // leftovers from a crash or kill mid-share
   await store.sweepOrphans(); // pages from an interrupted scan
+  await store.purgeExpiredTrash(); // recycle bin entries older than 30 days
 
   // Recognises text for new pages (and pages from before OCR existed) in
   // the background, on the device.

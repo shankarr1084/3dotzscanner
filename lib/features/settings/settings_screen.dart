@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
@@ -75,6 +76,15 @@ class SettingsScreen extends ConsumerWidget {
               subtitle: const Text('You can draw a new one when signing'),
               onTap: () => deleteSavedSignature(ref),
             ),
+          const _SectionHeader('Documents'),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('Recently deleted'),
+            subtitle: const Text(
+              'Restore documents deleted in the last 30 days',
+            ),
+            onTap: () => context.push('/trash'),
+          ),
           const _SectionHeader('Backup'),
           ListTile(
             leading: const Icon(Icons.backup_outlined),

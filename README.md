@@ -44,9 +44,9 @@ lib/
 │   └── db/                        # drift schema (+ generated .g.dart) and SQLCipher open
 └── features/
     ├── scan/                      # ScanFlow, cunning_document_scanner adapter, scan actions
-    ├── editor/                    # page editor: crop, rotate, filters, brightness/contrast
+    ├── editor/                    # page editor: crop, rotate, filters, brightness/contrast, redaction
     ├── annotate/                  # annotate & sign: editor, painter, signature pad
-    ├── documents/                 # list, detail (select/split/merge), reorder, page viewer
+    ├── documents/                 # list (sort, tag filter, multi-select), detail, reorder, page viewer, recycle bin
     ├── lock/                      # app lock (local_auth) + lock screen
     ├── settings/                  # settings screen
     ├── share/share_service.dart   # Decrypt -> share sheet -> cleanup

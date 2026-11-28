@@ -233,4 +233,31 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  test('ID card layout puts two scans per A4 sheet at card size', () async {
+    final pdf = String.fromCharCodes(
+      await PdfBuilder.buildSync(
+        [jpeg(856, 540), jpeg(856, 540), jpeg(540, 856)],
+        const PdfExportOptions(layout: PdfLayout.idCard),
+        compress: false,
+      ),
+    );
+    dump('id_card', Uint8List.fromList(pdf.codeUnits));
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(2));
+    for (final box in mediaBoxes(pdf)) {
+      expect(box.$1, closeTo(595.28, 0.01)); // always A4 portrait
+      expect(box.$2, closeTo(841.89, 0.01));
+    }
+    // Images are drawn at ID-1 size: 85.6 x 54 mm = 242.6 x 153.0 pt.
+    final draws = RegExp(r'([\d.]+) 0 0 ([\d.]+) [\d.]+ [\d.]+ cm')
+        .allMatches(pdf)
+        .map((m) => (double.parse(m[1]!), double.parse(m[2]!)))
+        .where((s) => s.$1 > 100 && s.$2 > 100)
+        .toList();
+    expect(draws, hasLength(3));
+    expect(draws[0].$1, closeTo(242.6, 0.5));
+    expect(draws[0].$2, closeTo(153.0, 0.5));
+    expect(draws[2].$1, closeTo(153.0, 0.5)); // portrait card turned
+    expect(draws[2].$2, closeTo(242.6, 0.5));
+  });
 }

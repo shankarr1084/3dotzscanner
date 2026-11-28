@@ -11,6 +11,11 @@ class Documents extends Table {
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
 
+  /// Set while the document is in the recycle bin; null otherwise. Trashed
+  /// documents stay encrypted and are purged after DocumentStore.trashRetention.
+  /// (Schema v4.)
+  DateTimeColumn get deletedAt => dateTime().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
@@ -67,7 +72,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -86,6 +91,9 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 3) {
         await m.addColumn(pages, pages.annotations);
+      }
+      if (from < 4) {
+        await m.addColumn(documents, documents.deletedAt);
       }
     },
     beforeOpen: (details) async {

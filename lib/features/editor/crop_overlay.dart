@@ -8,7 +8,8 @@ enum _Drag { topLeft, topRight, bottomLeft, bottomRight, move }
 
 /// Shows [image] fitted into the available space with a crop rectangle on
 /// top. When [editable], the corners and the inside of the rectangle can be
-/// dragged. Coordinates are normalised to the displayed image.
+/// dragged. When [onRedact] is set instead, dragging draws a new redaction
+/// box. Coordinates are normalised to the displayed image.
 class CropOverlay extends StatefulWidget {
   const CropOverlay({
     super.key,
@@ -17,6 +18,7 @@ class CropOverlay extends StatefulWidget {
     required this.rect,
     required this.editable,
     required this.onChanged,
+    this.onRedact,
   });
 
   final ImageProvider image;
@@ -24,6 +26,7 @@ class CropOverlay extends StatefulWidget {
   final NormalizedRect rect;
   final bool editable;
   final ValueChanged<NormalizedRect> onChanged;
+  final ValueChanged<NormalizedRect>? onRedact;
 
   @override
   State<CropOverlay> createState() => _CropOverlayState();
@@ -33,6 +36,22 @@ class _CropOverlayState extends State<CropOverlay> {
   static const _minSize = 0.08;
   static const _handleHitRadius = 36.0;
   _Drag? _drag;
+  Offset? _redactStart, _redactEnd; // normalised, while drawing a box
+
+  NormalizedRect? get _pendingRedaction {
+    final a = _redactStart, b = _redactEnd;
+    if (a == null || b == null) return null;
+    final l = math.min(a.dx, b.dx), r = math.max(a.dx, b.dx);
+    final t = math.min(a.dy, b.dy), btm = math.max(a.dy, b.dy);
+    return r - l < 0.005 || btm - t < 0.005
+        ? null
+        : NormalizedRect(l, t, r, btm);
+  }
+
+  Offset _normalise(Offset p, Rect dest) => Offset(
+    ((p.dx - dest.left) / dest.width).clamp(0.0, 1.0),
+    ((p.dy - dest.top) / dest.height).clamp(0.0, 1.0),
+  );
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -47,6 +66,43 @@ class _CropOverlayState extends State<CropOverlay> {
         Offset.zero & constraints.biggest,
       );
       final colors = Theme.of(context).colorScheme;
+      final onRedact = widget.onRedact;
+      if (onRedact != null) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (d) => setState(
+            () => _redactStart = _redactEnd = _normalise(d.localPosition, dest),
+          ),
+          onPanUpdate: (d) =>
+              setState(() => _redactEnd = _normalise(d.localPosition, dest)),
+          onPanEnd: (_) {
+            final r = _pendingRedaction;
+            setState(() => _redactStart = _redactEnd = null);
+            if (r != null) onRedact(r);
+          },
+          child: Stack(
+            children: [
+              Positioned.fromRect(
+                rect: dest,
+                child: Image(image: widget.image, fit: BoxFit.fill),
+              ),
+              if (_pendingRedaction case final r?)
+                Positioned(
+                  left: dest.left + r.left * dest.width,
+                  top: dest.top + r.top * dest.height,
+                  width: r.width * dest.width,
+                  height: r.height * dest.height,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC000000),
+                      border: Border.all(color: colors.primary, width: 2),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      }
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onPanStart: widget.editable

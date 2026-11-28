@@ -12,7 +12,18 @@ import '../pdf/pdf_export_sheet.dart';
 import '../scan/scan_actions.dart';
 import 'document_actions.dart';
 
-enum _Menu { rename, tags, reorder, merge, addFromPhotos, delete }
+enum _ShareAs { pdf, images, text }
+
+enum _Menu {
+  rename,
+  tags,
+  reorder,
+  merge,
+  addFromPhotos,
+  duplicate,
+  copyText,
+  delete,
+}
 
 class DocumentDetailScreen extends ConsumerStatefulWidget {
   const DocumentDetailScreen({super.key, required this.documentId});
@@ -70,20 +81,90 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
         await _merge(doc);
       case _Menu.addFromPhotos:
         await _addPages(ScanSource.gallery);
+      case _Menu.duplicate:
+        setState(() => _busy = true);
+        try {
+          final copy = await _store.duplicate(doc.id);
+          if (mounted) await context.push('/doc/$copy');
+        } on Exception {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not copy the document.')),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+      case _Menu.copyText:
+        await copyDocumentText(context, ref, doc);
       case _Menu.delete:
-        final ok = await confirm(
-          context,
-          title: 'Delete document?',
-          message:
-              '"${doc.title}" and its ${pagesLabel(doc.pages.length)} will be '
-              'permanently deleted.',
-          action: 'Delete',
-        );
-        if (!ok) return;
-        await _store.delete(doc.id);
-        if (mounted) context.pop();
+        await _trash(doc);
     }
   }
+
+  Future<void> _trash(DocumentDetail doc) async {
+    await moveToTrashWithUndo(context, ref, [doc.id], label: '"${doc.title}"');
+    if (mounted) context.pop();
+  }
+
+  Future<void> _showShareOptions(DocumentDetail doc) async {
+    final choice = await showModalBottomSheet<_ShareAs>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: const Text('PDF'),
+              subtitle: const Text(
+                'Page size, quality, watermark, password, ID card layout',
+              ),
+              onTap: () => Navigator.pop(context, _ShareAs.pdf),
+            ),
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: Text(
+                doc.pages.length == 1 ? 'Image (JPG)' : 'Images (JPG)',
+              ),
+              subtitle: Text(
+                doc.pages.length == 1
+                    ? 'The page as a picture'
+                    : 'Every page as a separate picture',
+              ),
+              onTap: () => Navigator.pop(context, _ShareAs.images),
+            ),
+            ListTile(
+              leading: const Icon(Icons.text_snippet_outlined),
+              title: const Text('Text (TXT)'),
+              subtitle: const Text('Recognised text of all pages'),
+              onTap: () => Navigator.pop(context, _ShareAs.text),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case _ShareAs.pdf:
+        await showPdfExportSheet(context, doc);
+      case _ShareAs.images:
+        await sharePagesAsImages(
+          _shareAnchor.currentContext ?? context,
+          ref,
+          doc,
+        );
+      case _ShareAs.text:
+        await shareDocumentText(
+          _shareAnchor.currentContext ?? context,
+          ref,
+          doc,
+        );
+    }
+  }
+
+  final _shareAnchor = GlobalKey();
 
   Future<void> _merge(DocumentDetail doc) async {
     final others = [
@@ -161,14 +242,14 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
       context,
       title: 'Delete ${pagesLabel(ids.length)}?',
       message: all
-          ? 'These are all the pages, so the whole document will be deleted.'
+          ? 'These are all the pages, so the whole document will be moved '
+                'to Recently deleted.'
           : 'The selected pages will be permanently deleted.',
       action: 'Delete',
     );
     if (!ok) return;
     if (all) {
-      await _store.delete(doc.id);
-      if (mounted) context.pop();
+      await _trash(doc);
       return;
     }
     for (final id in ids) {
@@ -254,9 +335,10 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
     title: Text(doc.title),
     actions: [
       IconButton(
-        tooltip: 'Share as PDF',
+        key: _shareAnchor,
+        tooltip: 'Share',
         icon: const Icon(Icons.ios_share),
-        onPressed: () => showPdfExportSheet(context, doc),
+        onPressed: _busy ? null : () => _showShareOptions(doc),
       ),
       PopupMenuButton<_Menu>(
         onSelected: (m) => _onMenu(m, doc),
@@ -275,6 +357,11 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
           const PopupMenuItem(
             value: _Menu.addFromPhotos,
             child: Text('Add pages from photos'),
+          ),
+          const PopupMenuItem(value: _Menu.duplicate, child: Text('Duplicate')),
+          const PopupMenuItem(
+            value: _Menu.copyText,
+            child: Text('Copy all text'),
           ),
           const PopupMenuItem(value: _Menu.delete, child: Text('Delete')),
         ],
@@ -310,12 +397,12 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
   );
 }
 
-class _Header extends StatelessWidget {
+class _Header extends ConsumerWidget {
   const _Header({required this.doc});
   final DocumentDetail doc;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -354,7 +441,18 @@ class _Header extends StatelessWidget {
             Wrap(
               spacing: 8,
               runSpacing: 4,
-              children: [for (final t in doc.tags) Chip(label: Text(t))],
+              children: [
+                for (final t in doc.tags)
+                  ActionChip(
+                    avatar: const Icon(Icons.label_outline, size: 18),
+                    label: Text(t),
+                    tooltip: 'Show documents tagged $t',
+                    onPressed: () {
+                      ref.read(documentTagFilterProvider.notifier).set(t);
+                      context.go('/');
+                    },
+                  ),
+              ],
             ),
           ],
         ],

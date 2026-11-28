@@ -8,6 +8,8 @@ import '../annotate/annotated_page.dart';
 import '../ocr/page_text_sheet.dart';
 import 'document_actions.dart';
 
+enum _PageMenu { share, delete }
+
 /// Full-screen, zoomable pages of one document.
 class PageViewerScreen extends ConsumerStatefulWidget {
   const PageViewerScreen({
@@ -68,6 +70,11 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
         title: Text('${index + 1} / ${doc.pages.length}'),
         actions: [
           IconButton(
+            tooltip: 'Edit page (crop, rotate, filter, redact)',
+            icon: const Icon(Icons.crop_rotate),
+            onPressed: () => editSavedPage(context, ref, doc: doc, page: page),
+          ),
+          IconButton(
             tooltip: 'Annotate and sign',
             icon: const Icon(Icons.draw_outlined),
             onPressed: () =>
@@ -82,17 +89,34 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
           Builder(
             // The button's own context, so iPad anchors the share popover
             // to it.
-            builder: (buttonContext) => IconButton(
-              tooltip: 'Share page as image',
-              icon: const Icon(Icons.image_outlined),
-              onPressed: () =>
-                  sharePage(buttonContext, ref, doc: doc, page: page),
+            builder: (buttonContext) => PopupMenuButton<_PageMenu>(
+              tooltip: 'More',
+              onSelected: (m) => switch (m) {
+                _PageMenu.share => sharePage(
+                  buttonContext,
+                  ref,
+                  doc: doc,
+                  page: page,
+                ),
+                _PageMenu.delete => _delete(doc, page),
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: _PageMenu.share,
+                  child: ListTile(
+                    leading: Icon(Icons.image_outlined),
+                    title: Text('Share page as image'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _PageMenu.delete,
+                  child: ListTile(
+                    leading: Icon(Icons.delete_outline),
+                    title: Text('Delete page'),
+                  ),
+                ),
+              ],
             ),
-          ),
-          IconButton(
-            tooltip: 'Delete page',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () => _delete(doc, page),
           ),
         ],
       ),

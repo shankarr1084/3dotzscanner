@@ -4,6 +4,9 @@ import 'db/app_database.dart';
 abstract final class SettingKeys {
   /// Saved signature (data/annotations.dart Signature JSON).
   static const signature = 'signature.v1';
+
+  /// DocumentSort name for the home list.
+  static const documentSort = 'documents.sort';
 }
 
 /// Preferences stored in the encrypted index database.

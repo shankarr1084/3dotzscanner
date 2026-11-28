@@ -42,16 +42,29 @@ enum PdfQuality {
   final int jpegQuality;
 }
 
+/// How scanned pages are placed on PDF pages.
+enum PdfLayout {
+  /// One scanned page per PDF page.
+  page,
+
+  /// Two scans (e.g. the front and back of an ID card) per sheet, each
+  /// printed at real ID-1 card size (85.6 × 54 mm), as banks and offices ask
+  /// for photocopies of ID cards.
+  idCard,
+}
+
 class PdfExportOptions {
   const PdfExportOptions({
     this.pageSize = PdfPageSize.a4,
     this.quality = PdfQuality.balanced,
+    this.layout = PdfLayout.page,
     this.watermark,
     this.password,
   });
 
   final PdfPageSize pageSize;
   final PdfQuality quality;
+  final PdfLayout layout;
 
   /// Diagonal text stamped on every page (e.g. "Copy for bank use only"),
   /// limiting misuse of shared ID or KYC copies. Null or blank: none.
@@ -72,11 +85,13 @@ class PdfExportOptions {
   PdfExportOptions copyWith({
     PdfPageSize? pageSize,
     PdfQuality? quality,
+    PdfLayout? layout,
     String? Function()? watermark,
     String? Function()? password,
   }) => PdfExportOptions(
     pageSize: pageSize ?? this.pageSize,
     quality: quality ?? this.quality,
+    layout: layout ?? this.layout,
     watermark: watermark != null ? watermark() : this.watermark,
     password: password != null ? password() : this.password,
   );
@@ -134,10 +149,21 @@ class PdfBuilder {
       );
     }
     final textFont = PdfFont.helvetica(doc.document);
-    for (final (index, page) in pages.indexed) {
-      final image = _prepare(page, options.quality);
-      final lines = text?[index];
-      final marks = annotations?[index] ?? const <Annotation>[];
+    final watermark = mark != null && mark.isNotEmpty ? mark : null;
+    final prepared = [
+      for (final (index, page) in pages.indexed)
+        _Prepared(
+          _prepare(page, options.quality),
+          text?[index],
+          annotations?[index] ?? const <Annotation>[],
+        ),
+    ];
+    if (options.layout == PdfLayout.idCard) {
+      _addIdCardSheets(doc, prepared, options, textFont, watermark);
+      return doc.save();
+    }
+    for (final p in prepared) {
+      final image = p.image;
       final format = switch (options.pageSize) {
         PdfPageSize.a4 => PdfPageFormat.a4,
         PdfPageSize.letter => PdfPageFormat.letter,
@@ -152,7 +178,6 @@ class PdfBuilder {
           options.pageSize != PdfPageSize.fit && image.width > image.height
           ? format.landscape
           : format;
-      final memory = pw.MemoryImage(image.jpeg);
       doc.addPage(
         pw.Page(
           pageFormat: oriented,
@@ -160,35 +185,109 @@ class PdfBuilder {
           build: (_) => pw.Stack(
             alignment: pw.Alignment.center,
             children: [
-              pw.Center(child: pw.Image(memory, fit: pw.BoxFit.contain)),
-              if (marks.isNotEmpty)
-                pw.CustomPaint(
-                  size: PdfPoint(oriented.width, oriented.height),
-                  foregroundPainter: (canvas, size) => paintPdfAnnotations(
-                    canvas,
-                    PageImageBox(size, image.width / image.height),
-                    textFont,
-                    marks,
-                  ),
-                ),
-              if (lines != null && lines.isNotEmpty)
-                pw.CustomPaint(
-                  size: PdfPoint(oriented.width, oriented.height),
-                  foregroundPainter: (canvas, size) => _paintTextLayer(
-                    canvas,
-                    size,
-                    textFont,
-                    lines,
-                    image.width / image.height,
-                  ),
-                ),
-              if (mark != null && mark.isNotEmpty) _watermark(mark, oriented),
+              ..._imageLayers(
+                p,
+                PdfPoint(oriented.width, oriented.height),
+                textFont,
+              ),
+              if (watermark != null) _watermark(watermark, oriented),
             ],
           ),
         ),
       );
     }
     return doc.save();
+  }
+
+  /// ID-1 card size (ISO/IEC 7810) in PDF points.
+  static const idCardLong = 85.6 * PdfPageFormat.mm;
+  static const idCardShort = 53.98 * PdfPageFormat.mm;
+
+  /// Two scans per portrait sheet, one in the middle of each half, each
+  /// scaled to fit an ID-1 card (turned to match the scan's orientation).
+  static void _addIdCardSheets(
+    pw.Document doc,
+    List<_Prepared> pages,
+    PdfExportOptions options,
+    PdfFont font,
+    String? watermark,
+  ) {
+    final sheet = options.pageSize == PdfPageSize.letter
+        ? PdfPageFormat.letter
+        : PdfPageFormat.a4;
+    for (var i = 0; i < pages.length; i += 2) {
+      final pair = pages.sublist(i, math.min(i + 2, pages.length));
+      doc.addPage(
+        pw.Page(
+          pageFormat: sheet,
+          margin: pw.EdgeInsets.zero,
+          build: (_) => pw.Stack(
+            alignment: pw.Alignment.center,
+            children: [
+              for (final (slot, p) in pair.indexed)
+                _idCardSlot(p, slot, sheet, font),
+              if (watermark != null) _watermark(watermark, sheet),
+            ],
+          ),
+        ),
+      );
+    }
+  }
+
+  static pw.Widget _idCardSlot(
+    _Prepared p,
+    int slot,
+    PdfPageFormat sheet,
+    PdfFont font,
+  ) {
+    final landscape = p.image.width >= p.image.height;
+    final boxW = landscape ? idCardLong : idCardShort;
+    final boxH = landscape ? idCardShort : idCardLong;
+    final aspect = p.image.width / p.image.height;
+    final w = aspect > boxW / boxH ? boxW : boxH * aspect;
+    final h = aspect > boxW / boxH ? boxW / aspect : boxH;
+    final half = sheet.height / 2;
+    return pw.Positioned(
+      left: (sheet.width - w) / 2,
+      top: slot * half + (half - h) / 2,
+      child: pw.SizedBox(
+        width: w,
+        height: h,
+        child: pw.Stack(children: _imageLayers(p, PdfPoint(w, h), font)),
+      ),
+    );
+  }
+
+  /// The page image fitted into [size], with its annotations and invisible
+  /// text layer on top.
+  static List<pw.Widget> _imageLayers(
+    _Prepared p,
+    PdfPoint size,
+    PdfFont font,
+  ) {
+    final aspect = p.image.width / p.image.height;
+    final lines = p.lines;
+    return [
+      pw.Center(
+        child: pw.Image(pw.MemoryImage(p.image.jpeg), fit: pw.BoxFit.contain),
+      ),
+      if (p.marks.isNotEmpty)
+        pw.CustomPaint(
+          size: size,
+          foregroundPainter: (canvas, s) => paintPdfAnnotations(
+            canvas,
+            PageImageBox(s, aspect),
+            font,
+            p.marks,
+          ),
+        ),
+      if (lines != null && lines.isNotEmpty)
+        pw.CustomPaint(
+          size: size,
+          foregroundPainter: (canvas, s) =>
+              _paintTextLayer(canvas, s, font, lines, aspect),
+        ),
+    ];
   }
 
   /// Draws each recognised line invisibly (text render mode 3) over the
@@ -285,4 +384,11 @@ class PdfBuilder {
       height: image.height,
     );
   }
+}
+
+class _Prepared {
+  const _Prepared(this.image, this.lines, this.marks);
+  final ({Uint8List jpeg, int width, int height}) image;
+  final List<OcrLine>? lines;
+  final List<Annotation> marks;
 }

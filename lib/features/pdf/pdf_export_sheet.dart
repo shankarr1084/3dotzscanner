@@ -130,8 +130,13 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
     final theme = Theme.of(context);
     final busy = _status != null;
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          0,
+          24,
+          16 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,6 +181,22 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
                     ),
                 ],
               ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.badge_outlined),
+              title: const Text('ID card layout'),
+              subtitle: const Text(
+                'Two pages per sheet (e.g. front and back) at real card size',
+              ),
+              value: _options.layout == PdfLayout.idCard,
+              onChanged: busy
+                  ? null
+                  : (v) => setState(
+                      () => _options = _options.copyWith(
+                        layout: v ? PdfLayout.idCard : PdfLayout.page,
+                      ),
+                    ),
             ),
             const SizedBox(height: 8),
             TextField(

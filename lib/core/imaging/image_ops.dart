@@ -17,6 +17,23 @@ class NormalizedRect {
 
   bool get isFull => left <= 0 && top <= 0 && right >= 1 && bottom >= 1;
 
+  double get width => right - left;
+  double get height => bottom - top;
+
+  /// The same area after the image is turned a quarter clockwise.
+  NormalizedRect rotatedClockwise() =>
+      NormalizedRect(1 - bottom, left, 1 - top, right);
+
+  /// This rectangle in the coordinates of [crop] (which is in the same space
+  /// as this one), clipped to it; null if they don't overlap.
+  NormalizedRect? relativeTo(NormalizedRect crop) {
+    final l = ((left - crop.left) / crop.width).clamp(0.0, 1.0);
+    final t = ((top - crop.top) / crop.height).clamp(0.0, 1.0);
+    final r = ((right - crop.left) / crop.width).clamp(0.0, 1.0);
+    final b = ((bottom - crop.top) / crop.height).clamp(0.0, 1.0);
+    return l < r && t < b ? NormalizedRect(l, t, r, b) : null;
+  }
+
   @override
   bool operator ==(Object other) =>
       other is NormalizedRect &&
@@ -30,7 +47,7 @@ class NormalizedRect {
 }
 
 /// Everything the page editor can change. Applied in a fixed order:
-/// rotate -> crop -> filter -> brightness/contrast.
+/// rotate -> crop -> filter -> brightness/contrast -> redact.
 class EditParams {
   const EditParams({
     this.quarterTurns = 0,
@@ -38,6 +55,7 @@ class EditParams {
     this.filter = PageFilter.original,
     this.brightness = 0,
     this.contrast = 0,
+    this.redactions = const [],
   });
 
   /// Clockwise quarter turns, 0..3.
@@ -51,12 +69,18 @@ class EditParams {
   /// -1..1, 0 means unchanged.
   final double contrast;
 
+  /// Areas to black out, in the same space as [crop] (the rotated,
+  /// uncropped image). Painted last with opaque black, so the original
+  /// pixels are gone from the saved page (true redaction, not an overlay).
+  final List<NormalizedRect> redactions;
+
   bool get isIdentity =>
       quarterTurns % 4 == 0 &&
       crop.isFull &&
       filter == PageFilter.original &&
       brightness == 0 &&
-      contrast == 0;
+      contrast == 0 &&
+      redactions.isEmpty;
 
   EditParams copyWith({
     int? quarterTurns,
@@ -64,12 +88,14 @@ class EditParams {
     PageFilter? filter,
     double? brightness,
     double? contrast,
+    List<NormalizedRect>? redactions,
   }) => EditParams(
     quarterTurns: quarterTurns ?? this.quarterTurns,
     crop: crop ?? this.crop,
     filter: filter ?? this.filter,
     brightness: brightness ?? this.brightness,
     contrast: contrast ?? this.contrast,
+    redactions: redactions ?? this.redactions,
   );
 }
 
@@ -145,7 +171,29 @@ class ImageOps {
         contrast: 1 + p.contrast.clamp(-1.0, 1.0) * 0.8,
       );
     }
+    for (final r in p.redactions) {
+      final area = r.relativeTo(p.crop);
+      if (area != null) out = _blackOut(out, area);
+    }
     return out;
+  }
+
+  /// Overwrites every pixel in [r] with opaque black (no blending).
+  static img.Image _blackOut(img.Image src, NormalizedRect r) {
+    final x1 = (r.left * src.width).floor().clamp(0, src.width);
+    final y1 = (r.top * src.height).floor().clamp(0, src.height);
+    final x2 = (r.right * src.width).ceil().clamp(0, src.width);
+    final y2 = (r.bottom * src.height).ceil().clamp(0, src.height);
+    if (x2 <= x1 || y2 <= y1) return src;
+    return img.fillRect(
+      src,
+      x1: x1,
+      y1: y1,
+      x2: x2 - 1,
+      y2: y2 - 1,
+      color: img.ColorRgb8(0, 0, 0),
+      alphaBlend: false,
+    );
   }
 
   /// Local-mean (Bradley) threshold on a greyscale image: text stays black

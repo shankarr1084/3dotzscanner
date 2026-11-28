@@ -32,6 +32,12 @@
 - [ ] Data Safety: read Google's ML Kit data-disclosure page (document scanner runs in Play services) and settle the Play form wording; see `docs/DATA_SAFETY.md`.
 - [ ] Add the ML Kit licence notices to the app's licences page.
 
+## Iteration 5 follow-ups
+- [ ] Test on devices: edit a saved page (rotate, crop, redact) and check the redacted text no longer appears in search once OCR re-runs; share all pages as images (WhatsApp, Mail, Files); share text as .txt.
+- [ ] Print an ID-card-layout PDF at 100 % scale and measure the cards (should be 85.6 × 54 mm).
+- [ ] Recycle bin: delete → Undo; restore; check entries older than 30 days disappear after a restart.
+- [ ] The database is now schema v4: install the previous build, add documents, upgrade, and check everything opens.
+
 ## Apple
 - [ ] Apple Developer Program enrolment; register the App ID.
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.

@@ -1,11 +1,182 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/logging/safe_logger.dart';
+import '../../core/security/sensitive_clipboard.dart';
+import '../../core/ui/formatting.dart';
 import '../../core/ui/share_origin.dart';
 import '../../data/document_store.dart';
+import '../editor/page_editor_screen.dart';
 import '../lock/app_lock.dart';
+
+/// Opens a saved page in the editor (crop, rotate, filter, redact) and
+/// replaces it with the result. Returns true if the page was replaced.
+Future<bool> editSavedPage(
+  BuildContext context,
+  WidgetRef ref, {
+  required DocumentDetail doc,
+  required PageInfo page,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final router = GoRouter.of(context);
+  if (page.annotations.isNotEmpty) {
+    final ok = await confirm(
+      context,
+      title: 'Remove annotations?',
+      message:
+          'Editing the page image removes its annotations and signatures, '
+          'because they would no longer line up. You can add them again '
+          'afterwards.',
+      action: 'Edit page',
+    );
+    if (!ok) return false;
+  }
+  final store = ref.read(documentStoreProvider);
+  final repo = ref.read(documentRepositoryProvider);
+  Uint8List? original;
+  Uint8List? edited;
+  String? newId;
+  try {
+    original = await store.readPage(page.id);
+    edited = await router.push<Uint8List>(
+      '/edit',
+      extra: EditorArgs(
+        image: original,
+        pageNumber: page.position + 1,
+        pageCount: 1,
+        replacing: true,
+      ),
+    );
+    if (edited == null) return false;
+    newId = await repo.save(edited);
+    await store.replacePage(doc.id, page.id, newId);
+    return true;
+  } on Exception catch (e) {
+    SafeLogger.event('page_replace_failed', errorType: e);
+    if (newId != null) await repo.delete(newId);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('The page could not be saved.')),
+    );
+    return false;
+  } finally {
+    original?.fillRange(0, original.length, 0);
+    edited?.fillRange(0, edited.length, 0);
+  }
+}
+
+/// Shares every page of [doc] as separate JPEG images.
+Future<void> sharePagesAsImages(
+  BuildContext context,
+  WidgetRef ref,
+  DocumentDetail doc,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final origin = shareOriginOf(context);
+  final multi = doc.pages.length > 1;
+  try {
+    await ref
+        .read(appLockProvider)
+        .whileSuspended(
+          () => ref
+              .read(shareServiceProvider)
+              .shareMany(
+                [
+                  for (final p in doc.pages)
+                    (
+                      id: p.id,
+                      fileName: multi
+                          ? '${doc.title} - page ${p.position + 1}.jpg'
+                          : '${doc.title}.jpg',
+                    ),
+                ],
+                mimeType: 'image/jpeg',
+                origin: origin,
+              ),
+        );
+  } on Exception catch (e) {
+    SafeLogger.event('share_failed', errorType: e);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Sharing failed. Please try again.')),
+    );
+  }
+}
+
+/// Shares the recognised text of the whole document as a .txt file.
+Future<void> shareDocumentText(
+  BuildContext context,
+  WidgetRef ref,
+  DocumentDetail doc,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final origin = shareOriginOf(context);
+  try {
+    final text = await ref.read(documentStoreProvider).readDocumentText(doc.id);
+    final bytes = Uint8List.fromList(utf8.encode(text));
+    await ref
+        .read(appLockProvider)
+        .whileSuspended(
+          () => ref
+              .read(shareServiceProvider)
+              .shareBytes(
+                bytes,
+                fileName: '${doc.title}.txt',
+                mimeType: 'text/plain',
+                origin: origin,
+              ),
+        );
+    bytes.fillRange(0, bytes.length, 0);
+  } on Exception catch (e) {
+    SafeLogger.event('share_failed', errorType: e);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Sharing failed. Please try again.')),
+    );
+  }
+}
+
+/// Copies the recognised text of the whole document (auto-cleared).
+Future<void> copyDocumentText(
+  BuildContext context,
+  WidgetRef ref,
+  DocumentDetail doc,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final text = await ref.read(documentStoreProvider).readDocumentText(doc.id);
+  await const SensitiveClipboard().copy(text);
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(
+        'Text of ${pagesLabel(doc.pages.length)} copied. The clipboard '
+        'clears in ${SensitiveClipboard.clearAfter.inSeconds} seconds.',
+      ),
+    ),
+  );
+}
+
+/// Moves documents to the recycle bin with an Undo snackbar.
+Future<void> moveToTrashWithUndo(
+  BuildContext context,
+  WidgetRef ref,
+  List<String> ids, {
+  required String label,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final store = ref.read(documentStoreProvider);
+  await store.moveToTrash(ids);
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text('$label moved to Recently deleted'),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => store.restoreFromTrash(ids),
+      ),
+    ),
+  );
+}
 
 /// Decrypts one page to a temporary file and opens the share sheet. The
 /// plaintext copy is deleted afterwards (see ShareService).
