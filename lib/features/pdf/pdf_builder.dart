@@ -14,12 +14,18 @@ import 'pdf_text_layer_font.dart';
 import 'pdf_aes256_encryption.dart';
 
 enum PdfPageSize {
-  a4('A4'),
-  letter('Letter'),
-  fit('Fit to page');
+  a4('A4', PdfPageFormat.a4),
+  letter('Letter', PdfPageFormat.letter),
+  legal('Legal', PdfPageFormat.legal),
+  a5('A5', PdfPageFormat.a5),
+  fit('Fit to page', null);
 
-  const PdfPageSize(this.label);
+  const PdfPageSize(this.label, this.format);
   final String label;
+
+  /// Portrait paper size; null for [fit] (each page takes the image's
+  /// aspect ratio).
+  final PdfPageFormat? format;
 }
 
 /// Size/quality trade-off for the page images embedded in the PDF.
@@ -60,9 +66,13 @@ class PdfExportOptions {
     this.pageSize = PdfPageSize.a4,
     this.quality = PdfQuality.balanced,
     this.layout = PdfLayout.page,
+    this.pageNumbers = false,
     this.watermark,
     this.password,
   });
+
+  /// "3 / 12" at the bottom of every PDF page.
+  final bool pageNumbers;
 
   final PdfPageSize pageSize;
   final PdfQuality quality;
@@ -88,12 +98,14 @@ class PdfExportOptions {
     PdfPageSize? pageSize,
     PdfQuality? quality,
     PdfLayout? layout,
+    bool? pageNumbers,
     String? Function()? watermark,
     String? Function()? password,
   }) => PdfExportOptions(
     pageSize: pageSize ?? this.pageSize,
     quality: quality ?? this.quality,
     layout: layout ?? this.layout,
+    pageNumbers: pageNumbers ?? this.pageNumbers,
     watermark: watermark != null ? watermark() : this.watermark,
     password: password != null ? password() : this.password,
   );
@@ -193,17 +205,15 @@ class PdfBuilder {
       _addIdCardSheets(doc, prepared, options, textFont, watermark);
       return doc.save();
     }
-    for (final p in prepared) {
+    for (final (index, p) in prepared.indexed) {
       final image = p.image;
-      final format = switch (options.pageSize) {
-        PdfPageSize.a4 => PdfPageFormat.a4,
-        PdfPageSize.letter => PdfPageFormat.letter,
-        // Page exactly the image's aspect ratio, A4 width.
-        PdfPageSize.fit => PdfPageFormat(
-          PdfPageFormat.a4.width,
-          PdfPageFormat.a4.width * image.height / image.width,
-        ),
-      };
+      final format =
+          options.pageSize.format ??
+          // Page exactly the image's aspect ratio, A4 width.
+          PdfPageFormat(
+            PdfPageFormat.a4.width,
+            PdfPageFormat.a4.width * image.height / image.width,
+          );
       // Rotate A4/Letter to landscape for landscape scans.
       final oriented =
           options.pageSize != PdfPageSize.fit && image.width > image.height
@@ -222,6 +232,7 @@ class PdfBuilder {
                 textFont,
               ),
               if (watermark != null) _watermark(watermark, oriented, textFont),
+              if (options.pageNumbers) _pageNumber(index + 1, prepared.length),
             ],
           ),
         ),
@@ -243,9 +254,8 @@ class PdfBuilder {
     _Fonts font,
     String? watermark,
   ) {
-    final sheet = options.pageSize == PdfPageSize.letter
-        ? PdfPageFormat.letter
-        : PdfPageFormat.a4;
+    final sheet = options.pageSize.format ?? PdfPageFormat.a4;
+    final sheets = (pages.length + 1) ~/ 2;
     for (var i = 0; i < pages.length; i += 2) {
       final pair = pages.sublist(i, math.min(i + 2, pages.length));
       doc.addPage(
@@ -258,6 +268,7 @@ class PdfBuilder {
               for (final (slot, p) in pair.indexed)
                 _idCardSlot(p, slot, sheet, font),
               if (watermark != null) _watermark(watermark, sheet, font),
+              if (options.pageNumbers) _pageNumber(i ~/ 2 + 1, sheets),
             ],
           ),
         ),
@@ -408,6 +419,27 @@ class PdfBuilder {
       for (final (dir, cs) in ordered) (dir == 1 ? cs.reversed : cs).join(),
     ].join();
   }
+
+  /// "3 / 12", small and centred near the bottom edge, on a white pill so it
+  /// stays readable over the scan.
+  static pw.Widget _pageNumber(int n, int total) => pw.Positioned(
+    left: 0,
+    right: 0,
+    bottom: 12,
+    child: pw.Center(
+      child: pw.Container(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: pw.BoxDecoration(
+          color: PdfColors.white,
+          borderRadius: pw.BorderRadius.circular(4),
+        ),
+        child: pw.Text(
+          '$n / $total',
+          style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
+        ),
+      ),
+    ),
+  );
 
   /// Large, semi-transparent text along the page diagonal. It is drawn as
   /// page content over the image, so it can't be removed by deleting an

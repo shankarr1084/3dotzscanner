@@ -80,6 +80,13 @@ Implemented (unit/widget-tested; PDF output verified with Apple PDFKit; native c
 Still open:
 - **Tamil OCR.** Neither ML Kit nor Apple Vision recognise Tamil. The only on-device option is Tesseract (`tam` traineddata, a few MB per language, plus a native engine on both platforms: 16 KB alignment on Android, SPM availability on iOS). Decide whether it's worth the size and audit cost.
 
+## Iteration 9: languages and small extras (no size or background cost)
+Implemented (unit-tested; native code compiled but not yet run on a device). Measured: the release APK grew by 0.2 MB in total; per-phone native code unchanged (37.2 MB).
+- **Text recognition language** (Settings): *Automatic* (phone language), Latin, Chinese, Devanagari (Hindi, Marathi, Nepali…), Japanese, Korean; each also reads Latin. Android: ML Kit through Google Play services (`play-services-mlkit-text-recognition-*`), so a model is downloaded by Play services only when that language is chosen (`ModuleInstallClient`); pages wait (stay pending, not failed) while it downloads and are read on the next app resume. iOS: Vision's language priority (chosen script, or the phone's preferred languages it supports); Devanagari isn't offered because Vision doesn't support it. Optionally re-reads existing pages in the background.
+- **PDF export/print**: Legal and A5 sizes (chips instead of a segmented button), and optional page numbers ("3 / 12", per sheet in ID-card layout).
+- **Correct recognised text** (page text sheet → edit): search and the PDF text layer use the correction. Same number of lines keeps each line's box; otherwise lines are spread over the original text area.
+- **Long image (JPG)** share option: all pages stacked into one picture, composed in a background isolate and capped at 20 MP (long documents get a narrower image).
+
 ## Recommended new features (privacy-first differentiators)
 | Feature | Why |
 |---|---|

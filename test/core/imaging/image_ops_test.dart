@@ -194,4 +194,24 @@ void main() {
     expect(ink.b, greaterThan(ink.r + 80));
     expect(out.getPixel(10, 10).r, greaterThan(240));
   });
+
+  test('long image stacks pages at one width, without metadata', () {
+    final out = img.decodeJpg(
+      ImageOps.longImageSync([jpeg(400, 600, withGps: true), jpeg(800, 400)]),
+    )!;
+    expect(out.width, ImageOps.longImageWidth);
+    // 1080 * 1.5 + 12 gap + 1080 * 0.5
+    expect(out.height, 1620 + 12 + 540);
+    expect(out.exif.gpsIfd.isEmpty, isTrue);
+  });
+
+  test('long image narrows very long documents to bound memory', () {
+    final pages = [for (var i = 0; i < 40; i++) jpeg(100, 200)];
+    final out = img.decodeJpg(ImageOps.longImageSync(pages))!;
+    expect(
+      out.width * out.height,
+      lessThanOrEqualTo(ImageOps.longImageMaxPixels),
+    );
+    expect(out.width, lessThan(ImageOps.longImageWidth));
+  });
 }

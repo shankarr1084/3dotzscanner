@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../data/settings_repository.dart';
 import '../annotate/signature_pad_sheet.dart';
+import '../documents/document_actions.dart';
+import '../ocr/ocr_engine.dart';
 import '../backup/backup_sheets.dart';
 import '../wipe/wipe_screens.dart';
 import '../lock/app_lock.dart';
@@ -85,6 +90,15 @@ class SettingsScreen extends ConsumerWidget {
             ),
             onTap: () => context.push('/trash'),
           ),
+          ValueListenableBuilder(
+            valueListenable: ref.watch(ocrLanguageProvider),
+            builder: (context, lang, _) => ListTile(
+              leading: const Icon(Icons.translate),
+              title: const Text('Text recognition language'),
+              subtitle: Text('${lang.label} · ${lang.description}'),
+              onTap: () => _chooseOcrLanguage(context, ref, lang),
+            ),
+          ),
           const _SectionHeader('Backup'),
           ListTile(
             leading: const Icon(Icons.backup_outlined),
@@ -137,6 +151,81 @@ class SettingsScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Pick the script text recognition expects; fetch its model (Android,
+/// through Google Play services) and offer to re-read existing pages.
+Future<void> _chooseOcrLanguage(
+  BuildContext context,
+  WidgetRef ref,
+  OcrLanguage current,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final picked = await showDialog<OcrLanguage>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Text recognition language'),
+      children: [
+        RadioGroup<OcrLanguage>(
+          groupValue: current,
+          onChanged: (v) => Navigator.pop(context, v),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final l in OcrLanguage.forPlatform(ios: Platform.isIOS))
+                RadioListTile<OcrLanguage>(
+                  value: l,
+                  title: Text(l.label),
+                  subtitle: Text(l.description),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+  if (picked == null || picked == current || !context.mounted) return;
+  ref.read(ocrLanguageProvider).value = picked;
+  await ref
+      .read(settingsRepositoryProvider)
+      .write(SettingKeys.ocrLanguage, picked.name);
+  try {
+    final ready = await PlatformOcrEngine.prepare(picked);
+    if (!ready) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Google Play services is installing ${picked.label} text '
+            'recognition. Pages are read once it\'s ready.',
+          ),
+        ),
+      );
+    }
+  } on OcrException catch (e) {
+    if (e.code != 'unavailable') {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'The language could not be installed. Check that Google Play '
+            'services is up to date.',
+          ),
+        ),
+      );
+    }
+  }
+  if (!context.mounted) return;
+  final again = await confirm(
+    context,
+    title: 'Read existing pages again?',
+    message:
+        'New scans use ${picked.label} from now on. Existing pages can be '
+        'recognised again in the background; this takes a while for many '
+        'pages.',
+    action: 'Read again',
+    destructive: false,
+  );
+  if (again) await ref.read(documentStoreProvider).retryAllOcr();
+  ref.read(ocrIndexerProvider)?.resume();
 }
 
 class _SectionHeader extends StatelessWidget {

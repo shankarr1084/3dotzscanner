@@ -14,7 +14,7 @@ import '../scan/scan_actions.dart';
 import 'compress_sheet.dart';
 import 'document_actions.dart';
 
-enum _ShareAs { pdf, images, text, print }
+enum _ShareAs { pdf, images, longImage, text, print }
 
 enum _Menu {
   rename,
@@ -148,6 +148,13 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
               ),
               onTap: () => Navigator.pop(context, _ShareAs.images),
             ),
+            if (doc.pages.length > 1)
+              ListTile(
+                leading: const Icon(Icons.view_day_outlined),
+                title: const Text('Long image (JPG)'),
+                subtitle: const Text('All pages in one tall picture'),
+                onTap: () => Navigator.pop(context, _ShareAs.longImage),
+              ),
             ListTile(
               leading: const Icon(Icons.text_snippet_outlined),
               title: const Text('Text (TXT)'),
@@ -177,6 +184,8 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
           ref,
           doc,
         );
+      case _ShareAs.longImage:
+        await shareLongImage(_shareAnchor.currentContext ?? context, ref, doc);
       case _ShareAs.text:
         await shareDocumentText(
           _shareAnchor.currentContext ?? context,

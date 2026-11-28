@@ -37,6 +37,21 @@ class _PageTextSheet extends ConsumerWidget {
     );
   }
 
+  /// Fix recognition mistakes; search and exported PDFs use the result.
+  Future<void> _edit(
+    BuildContext context,
+    WidgetRef ref,
+    String pageId,
+    String current,
+  ) async {
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (_) => _EditTextDialog(initial: current),
+    );
+    if (edited == null || edited == current) return;
+    await ref.read(documentStoreProvider).saveEditedText(pageId, edited);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -74,6 +89,12 @@ class _PageTextSheet extends ConsumerWidget {
                       style: theme.textTheme.titleLarge,
                     ),
                   ),
+                  if (body != null)
+                    IconButton(
+                      tooltip: body.isEmpty ? 'Add text' : 'Correct text',
+                      icon: const Icon(Icons.edit_outlined),
+                      onPressed: () => _edit(context, ref, page.id, body),
+                    ),
                   if (body != null && body.isNotEmpty)
                     FilledButton.tonalIcon(
                       onPressed: () => _copy(context, body),
@@ -156,4 +177,51 @@ class _PageTextSheet extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _EditTextDialog extends StatefulWidget {
+  const _EditTextDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_EditTextDialog> createState() => _EditTextDialogState();
+}
+
+class _EditTextDialogState extends State<_EditTextDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Correct text'),
+    content: SizedBox(
+      width: double.maxFinite,
+      child: TextField(
+        controller: _controller,
+        autofocus: true,
+        minLines: 6,
+        maxLines: 14,
+        keyboardType: TextInputType.multiline,
+        decoration: const InputDecoration(
+          border: OutlineInputBorder(),
+          helperText: 'Keep one line per line on the page where you can.',
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _controller.text),
+        child: const Text('Save'),
+      ),
+    ],
+  );
 }

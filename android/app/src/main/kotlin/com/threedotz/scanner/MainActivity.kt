@@ -33,7 +33,14 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -41,13 +48,41 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
 // FlutterFragmentActivity: local_auth's BiometricPrompt needs a FragmentActivity.
 class MainActivity : FlutterFragmentActivity() {
-    // Bundled Latin model: ships inside the APK, never downloaded, works offline.
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    // Latin: bundled model, ships inside the APK, works offline. Other
+    // scripts: models installed by Google Play services on request (see
+    // prepareOcr). One recognizer per script, created on first use.
+    private val recognizers = HashMap<String, TextRecognizer>()
+
+    private fun recognizerFor(language: String?): TextRecognizer {
+        val script = resolveScript(language)
+        return recognizers.getOrPut(script) {
+            when (script) {
+                "chinese" -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+                "devanagari" -> TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
+                "japanese" -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+                "korean" -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+                else -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            }
+        }
+    }
+
+    /** "auto": the script of the device language, else Latin. */
+    private fun resolveScript(language: String?): String = when (language) {
+        null, "auto" -> when (Locale.getDefault().language) {
+            "zh" -> "chinese"
+            "ja" -> "japanese"
+            "ko" -> "korean"
+            "hi", "mr", "ne", "sa", "kok", "mai", "bho", "doi" -> "devanagari"
+            else -> "latin"
+        }
+        else -> language
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var clearClipboard: Runnable? = null
     private val io = Executors.newSingleThreadExecutor()
@@ -173,7 +208,7 @@ class MainActivity : FlutterFragmentActivity() {
             pdfDocs.clear()
         }
         io.shutdown()
-        recognizer.close()
+        recognizers.values.forEach { it.close() }
         super.onDestroy()
     }
 
@@ -197,10 +232,15 @@ class MainActivity : FlutterFragmentActivity() {
 
         // Dart: lib/features/ocr/ocr_engine.dart
         MethodChannel(messenger, OCR_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "prepare") {
+                prepareOcr(call.argument<String>("language"), result)
+                return@setMethodCallHandler
+            }
             if (call.method != "recognize") {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
+            val recognizer = recognizerFor(call.argument<String>("language"))
             val bytes = call.argument<ByteArray>("image")
             val bitmap = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             if (bitmap == null) {
@@ -227,7 +267,14 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 .addOnFailureListener { e ->
                     bitmap.recycle()
-                    result.error("ocr_failed", e.javaClass.simpleName, null)
+                    // Model still being installed by Play services: not a
+                    // failure of this page; try again later.
+                    val code = if (e is MlKitException && e.errorCode == MlKitException.UNAVAILABLE) {
+                        "model_unavailable"
+                    } else {
+                        "ocr_failed"
+                    }
+                    result.error(code, e.javaClass.simpleName, null)
                 }
         }
 
@@ -455,6 +502,24 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (e: Exception) {
             mainHandler.post { result.error("render_failed", e.javaClass.simpleName, null) }
         }
+    }
+
+    /**
+     * Asks Google Play services to install the model for [language] (Latin is
+     * bundled). Replies true once installed, false if the download is still
+     * running; the indexer retries pending pages later.
+     */
+    private fun prepareOcr(language: String?, result: MethodChannel.Result) {
+        if (resolveScript(language) == "latin") {
+            result.success(true)
+            return
+        }
+        val request = ModuleInstallRequest.newBuilder()
+            .addApi(recognizerFor(language))
+            .build()
+        ModuleInstall.getClient(this).installModules(request)
+            .addOnSuccessListener { response -> result.success(response.areModulesAlreadyInstalled()) }
+            .addOnFailureListener { e -> result.error("install_failed", e.javaClass.simpleName, null) }
     }
 
     /** Google code scanner: its own camera UI, no camera permission needed. */

@@ -55,6 +55,12 @@
 - [ ] Export a Tamil (typed note/watermark) PDF and check it looks right in Acrobat, Chrome and Files/Preview; search a recognised Arabic/Chinese page in Acrobat and Chrome too (only PDFKit was checked).
 - [ ] Decide on Tamil OCR (Tesseract), see ROADMAP iteration 8.
 
+## Iteration 9 follow-ups
+- [ ] Android: choose Hindi (Devanagari), Chinese, Japanese, Korean in Settings on a device; check the Play services download, that pending pages are read afterwards, and that Latin text on the same page is still recognised.
+- [ ] iOS: set the phone to French/Chinese/Arabic and check Automatic picks it up, also on iOS 15.
+- [ ] Long image: share a 30-page document to WhatsApp/Telegram on a low-end phone (time, memory, readability).
+- [ ] Print with page numbers on Legal/A5 paper.
+
 ## Apple
 - [ ] Apple Developer Program enrolment; register the App ID.
 - [ ] Distribution certificate (.p12) and App Store provisioning profile.

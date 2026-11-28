@@ -81,6 +81,15 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     // On-device OCR, Latin script, model bundled in the APK (no download).
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Other scripts, chosen in Settings: the models are downloaded by Google
+    // Play services only when the user picks that language, so they add
+    // almost nothing to the APK. Each also reads Latin text.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-devanagari:16.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.2")
+    // ModuleInstallClient, to fetch a language model when it's chosen.
+    implementation("com.google.android.gms:play-services-base:18.5.0")
     // QR/barcode scanning: Google code scanner. The scanner UI and model run
     // inside Google Play services, so the app needs no camera permission
     // for it and bundles no model.

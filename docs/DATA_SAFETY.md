@@ -12,7 +12,7 @@ data off the device changes these answers.
 - Backups are created only when the user asks, as a password-encrypted file the user saves wherever they choose; the app never uploads them.
 - Notes for reviewers: camera images and documents are processed and stored only on the device, encrypted with AES-256-GCM.
   QR/barcode scanning runs on the device (Google code scanner in Play services on Android, VisionKit on iOS). Scanned codes are shown once and never stored; a link is only opened in another app when the user taps Open.
-  Text recognition (OCR) runs on the device: ML Kit's bundled Latin model on Android (no model download), Apple Vision on iOS. Recognised text is stored only in the encrypted index database.
+  Text recognition (OCR) runs on the device: ML Kit's bundled Latin model on Android, Apple Vision on iOS. If the user picks Chinese, Devanagari, Japanese or Korean in Settings, Google Play services downloads that ML Kit model (the app itself still has no network access); recognition then runs on the device. Recognised text is stored only in the encrypted index database.
   "Collection" under Play's definition means transmission off the device, which never happens.
 - Permissions: CAMERA (scanning), USE_BIOMETRIC / USE_FINGERPRINT (app lock). No storage or media permissions; gallery import uses the system Photo Picker.
 

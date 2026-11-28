@@ -193,17 +193,21 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
             const SizedBox(height: 20),
             Text('Page size', style: theme.textTheme.labelLarge),
             const SizedBox(height: 8),
-            SegmentedButton<PdfPageSize>(
-              segments: [
-                for (final s in PdfPageSize.values)
-                  ButtonSegment(value: s, label: Text(s.label)),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final size in PdfPageSize.values)
+                  ChoiceChip(
+                    label: Text(size.label),
+                    selected: _options.pageSize == size,
+                    onSelected: busy
+                        ? null
+                        : (_) => setState(
+                            () => _options = _options.copyWith(pageSize: size),
+                          ),
+                  ),
               ],
-              selected: {_options.pageSize},
-              onSelectionChanged: busy
-                  ? null
-                  : (s) => setState(
-                      () => _options = _options.copyWith(pageSize: s.single),
-                    ),
             ),
             const SizedBox(height: 20),
             Text('Quality', style: theme.textTheme.labelLarge),
@@ -225,6 +229,18 @@ class _PdfExportSheetState extends ConsumerState<_PdfExportSheet> {
                     ),
                 ],
               ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.format_list_numbered),
+              title: const Text('Page numbers'),
+              subtitle: const Text('"1 / 5" at the bottom of each page'),
+              value: _options.pageNumbers,
+              onChanged: busy
+                  ? null
+                  : (v) => setState(
+                      () => _options = _options.copyWith(pageNumbers: v),
+                    ),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

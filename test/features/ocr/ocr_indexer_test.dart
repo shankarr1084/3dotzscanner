@@ -102,4 +102,52 @@ void main() {
     expect(await store.pendingOcrPages(), hasLength(2));
     await indexer.stop();
   });
+
+  test('waits while a language model downloads, then resumes', () async {
+    var modelReady = false;
+    final engine = FakeEngine((_) async {
+      if (!modelReady) throw const OcrException('model_unavailable');
+      return text('नमस्ते');
+    });
+    final p = await pages(2);
+    await store.create(p);
+    final indexer = OcrIndexer(store: store, engine: engine)..start();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await indexer.idle;
+
+    // Not failed: still pending, and no more attempts until resumed.
+    expect(await store.pendingOcrPages(), p);
+    final attempts = engine.calls;
+    expect(attempts, 1);
+
+    modelReady = true;
+    indexer.resume();
+    await settle(indexer);
+    expect(await store.readPageText(p[0]), 'नमस्ते');
+    expect(await store.pendingOcrPages(), isEmpty);
+    await indexer.stop();
+  });
+
+  test('retryAllOcr re-queues every page', () async {
+    final p = await pages(3);
+    await store.create(p);
+    for (final id in p) {
+      await store.saveOcr(id, text('old'));
+    }
+    expect(await store.pendingOcrPages(), isEmpty);
+    expect(await store.retryAllOcr(), 3);
+    expect(await store.pendingOcrPages(), p);
+    expect(await store.readPageText(p[0]), isNull);
+    expect(await store.readOcrLines(p[0]), isNull);
+  });
+
+  test('language choices per platform', () {
+    expect(OcrLanguage.forPlatform(ios: false), OcrLanguage.values);
+    expect(
+      OcrLanguage.forPlatform(ios: true),
+      isNot(contains(OcrLanguage.devanagari)),
+    );
+    expect(OcrLanguage.byName('korean'), OcrLanguage.korean);
+    expect(OcrLanguage.byName(null), OcrLanguage.auto);
+  });
 }

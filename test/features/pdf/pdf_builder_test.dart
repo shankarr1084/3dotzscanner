@@ -393,4 +393,45 @@ void main() {
     expect(sum, 0xB1B0AFBA, reason: 'file checksum');
     expect(f.length, lessThan(1024));
   });
+
+  test('Legal and A5 sizes, and page numbers on every page', () async {
+    Future<String> build(PdfExportOptions o, int pages) async =>
+        String.fromCharCodes(
+          await PdfBuilder.buildSync(
+            [for (var i = 0; i < pages; i++) jpeg(600, 800)],
+            o,
+            compress: false,
+          ),
+        );
+    final legal = mediaBoxes(
+      await build(const PdfExportOptions(pageSize: PdfPageSize.legal), 1),
+    ).single;
+    expect(legal.$1, closeTo(612, 0.5));
+    expect(legal.$2, closeTo(1008, 0.5));
+    final a5 = mediaBoxes(
+      await build(const PdfExportOptions(pageSize: PdfPageSize.a5), 1),
+    ).single;
+    expect(a5.$1, closeTo(419.5, 0.5));
+
+    // pdf widgets write text word by word: "1 / 3" -> [(1)]TJ [(/)]TJ [(3)]TJ.
+    List<String> numbers(String pdf) {
+      final words = [
+        for (final m in RegExp(r'\[\(([^)]*)\)\]TJ').allMatches(pdf)) m[1]!,
+      ].join(' ');
+      return [
+        for (final m in RegExp(r'(\d+) / (\d+)').allMatches(words)) m[0]!,
+      ];
+    }
+
+    final numbered = await build(const PdfExportOptions(pageNumbers: true), 3);
+    expect(numbers(numbered), ['1 / 3', '2 / 3', '3 / 3']);
+    expect(numbers(await build(const PdfExportOptions(), 2)), isEmpty);
+
+    // ID-card sheets are numbered per sheet.
+    final cards = await build(
+      const PdfExportOptions(layout: PdfLayout.idCard, pageNumbers: true),
+      3,
+    );
+    expect(numbers(cards), ['1 / 2', '2 / 2']);
+  });
 }

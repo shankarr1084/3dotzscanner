@@ -53,6 +53,10 @@ import VisionKit
     // Dart: lib/features/ocr/ocr_engine.dart
     let ocr = FlutterMethodChannel(name: "com.threedotz.scanner/ocr", binaryMessenger: messenger)
     ocr.setMethodCallHandler { call, result in
+      if call.method == "prepare" {
+        result(true)  // Vision's languages are part of iOS.
+        return
+      }
       guard call.method == "recognize",
         let args = call.arguments as? [String: Any],
         let data = (args["image"] as? FlutterStandardTypedData)?.data
@@ -60,7 +64,7 @@ import VisionKit
         result(FlutterMethodNotImplemented)
         return
       }
-      TextRecognizer.recognize(data) { outcome in
+      TextRecognizer.recognize(data, language: args["language"] as? String) { outcome in
         DispatchQueue.main.async {
           switch outcome {
           case .success(let lines): result(["lines": lines])
@@ -539,8 +543,31 @@ enum PdfPrinter {
 enum TextRecognizer {
   enum Failure: Error { case undecodableImage }
 
+  /// Recognition languages in priority order for the app's setting:
+  /// a chosen script, or (automatic) the phone's preferred languages that
+  /// Vision supports, then English.
+  static func languages(for setting: String?, supported: [String]) -> [String] {
+    let wanted: [String]
+    switch setting {
+    case "chinese": wanted = ["zh-Hans", "zh-Hant"]
+    case "japanese": wanted = ["ja-JP"]
+    case "korean": wanted = ["ko-KR"]
+    default:
+      wanted = Locale.preferredLanguages.flatMap { pref -> [String] in
+        let code = pref.split(separator: "-").first.map(String.init) ?? pref
+        return supported.filter { $0.split(separator: "-").first.map(String.init) == code }
+      }
+    }
+    var out: [String] = []
+    for l in wanted + ["en-US"] where supported.contains(l) && !out.contains(l) {
+      out.append(l)
+    }
+    return out
+  }
+
   static func recognize(
-    _ data: Data, completion: @escaping (Result<[[String: Any]], Error>) -> Void
+    _ data: Data, language: String? = nil,
+    completion: @escaping (Result<[[String: Any]], Error>) -> Void
   ) {
     DispatchQueue.global(qos: .userInitiated).async {
       guard let image = UIImage(data: data)?.cgImage else {
@@ -552,8 +579,14 @@ enum TextRecognizer {
       let request = VNRecognizeTextRequest()
       request.recognitionLevel = .accurate
       request.usesLanguageCorrection = true
+      if let supported = try? request.supportedRecognitionLanguages() {
+        let langs = languages(for: language, supported: supported)
+        if !langs.isEmpty { request.recognitionLanguages = langs }
+      }
+      // Automatic: Vision may still pick another supported language. A
+      // chosen script is used as given.
       if #available(iOS 16.0, *) {
-        request.automaticallyDetectsLanguage = true
+        request.automaticallyDetectsLanguage = language == nil || language == "auto"
       }
       do {
         // Pages are stored upright (orientation baked in, EXIF stripped).

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/imaging/image_ops.dart';
@@ -9,6 +10,8 @@ import '../data/document_store.dart';
 import '../data/settings_repository.dart';
 import '../features/backup/backup_service.dart';
 import '../features/import/import_backend.dart';
+import '../features/ocr/ocr_engine.dart';
+import '../features/ocr/ocr_indexer.dart';
 import '../features/import/import_service.dart';
 import '../features/print/print_service.dart';
 import '../features/qr/qr_scanner.dart';
@@ -39,6 +42,16 @@ final importServiceProvider = Provider<ImportService>(
   ),
 );
 final printerProvider = Provider<Printer>((ref) => const PlatformPrinter());
+
+/// The text recognition language, read by the OCR engine for every page.
+/// Overridden in bootstrap with the saved value.
+final ocrLanguageProvider = Provider<ValueNotifier<OcrLanguage>>(
+  (ref) => ValueNotifier(OcrLanguage.auto),
+);
+
+/// The background text recognizer (null in tests).
+final ocrIndexerProvider = Provider<OcrIndexer?>((ref) => null);
+
 final qrScannerProvider = Provider<QrScanner>(
   (ref) => const PlatformQrScanner(),
 );

@@ -135,6 +135,25 @@ void main() {
     expect(await store.readPageText(p[0]), isNull);
   });
 
+  test('corrected text keeps line boxes and replaces the index', () async {
+    final (_, p) = await doc('Bill', 1);
+    await store.saveOcr(p[0], ocr('Totl due\nlnvoice 42'));
+    await store.saveEditedText(p[0], 'Total due\nInvoice 42');
+    expect(await store.readPageText(p[0]), 'Total due\nInvoice 42');
+    final lines = (await store.readOcrLines(p[0]))!;
+    expect(lines.map((l) => l.text), ['Total due', 'Invoice 42']);
+    expect(lines.map((l) => l.top), [0.0, 0.1], reason: 'same boxes');
+    expect(await titles('lnvoice'), isEmpty);
+    expect(await titles('invoice'), ['Bill']);
+
+    // A different number of lines: spread over the original text area.
+    await store.saveEditedText(p[0], 'One\nTwo\nThree');
+    final spread = (await store.readOcrLines(p[0]))!;
+    expect(spread, hasLength(3));
+    expect(spread.first.top, 0.0);
+    expect(spread.last.top + spread.last.height, lessThanOrEqualTo(0.15));
+  });
+
   test('upgrades a version 1 database: existing pages become pending', () async {
     final key = List.filled(32, 4);
     final file = File('${dir.path}/v1.db');

@@ -106,6 +106,55 @@ Future<void> sharePagesAsImages(
   }
 }
 
+/// Shares all pages stacked into one tall JPEG (for chat apps and
+/// websites that take a single image).
+Future<void> shareLongImage(
+  BuildContext context,
+  WidgetRef ref,
+  DocumentDetail doc,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final origin = shareOriginOf(context);
+  final store = ref.read(documentStoreProvider);
+  messenger.showSnackBar(
+    const SnackBar(
+      content: Text('Making the long image…'),
+      duration: Duration(seconds: 2),
+    ),
+  );
+  final pages = <Uint8List>[];
+  Uint8List? jpeg;
+  try {
+    for (final p in doc.pages) {
+      pages.add(await store.readPage(p.id));
+    }
+    jpeg = await ref.read(imageOpsProvider).longImage(pages);
+    final bytes = jpeg;
+    await ref
+        .read(appLockProvider)
+        .whileSuspended(
+          () => ref
+              .read(shareServiceProvider)
+              .shareBytes(
+                bytes,
+                fileName: '${doc.title}.jpg',
+                mimeType: 'image/jpeg',
+                origin: origin,
+              ),
+        );
+  } on Exception catch (e) {
+    SafeLogger.event('long_image_failed', errorType: e);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Could not make the long image.')),
+    );
+  } finally {
+    for (final p in pages) {
+      p.fillRange(0, p.length, 0);
+    }
+    jpeg?.fillRange(0, jpeg.length, 0);
+  }
+}
+
 /// Shares the recognised text of the whole document as a .txt file.
 Future<void> shareDocumentText(
   BuildContext context,

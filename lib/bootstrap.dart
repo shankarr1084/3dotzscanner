@@ -107,10 +107,15 @@ Future<void> _startSession() async {
 
   // Recognises text for new pages (and pages from before OCR existed) in
   // the background, on the device.
-  final indexer = OcrIndexer(store: store, engine: const PlatformOcrEngine())
-    ..start();
-
   final settings = SettingsRepository(db);
+  final ocrLanguage = ValueNotifier(
+    OcrLanguage.byName(await settings.read(SettingKeys.ocrLanguage)),
+  );
+  final indexer = OcrIndexer(
+    store: store,
+    engine: PlatformOcrEngine(language: () => ocrLanguage.value),
+  )..start();
+
   final lock = await AppLockController.load(
     authenticator: LocalAuthAuthenticator(),
     settings: settings,
@@ -122,6 +127,8 @@ Future<void> _startSession() async {
     // Decoded page images stay in Flutter's image cache otherwise.
     ..onBackground(PaintingBinding.instance.imageCache.clear)
     ..onResume(lock.onResume)
+    // A language model may have finished downloading meanwhile.
+    ..onResume(indexer.resume)
     ..onResume(() => unawaited(share.onAppResumed()))
     ..attach();
 
@@ -154,6 +161,8 @@ Future<void> _startSession() async {
         cameraCaptureProvider.overrideWithValue(CunningPageCapture.camera()),
         galleryCaptureProvider.overrideWithValue(CunningPageCapture.gallery()),
         appLockProvider.overrideWithValue(lock),
+        ocrLanguageProvider.overrideWithValue(ocrLanguage),
+        ocrIndexerProvider.overrideWithValue(indexer),
       ],
       child: const ScannerApp(),
     ),

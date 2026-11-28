@@ -558,6 +558,16 @@ class DocumentStore {
     );
   }
 
+  /// Queues every page for text recognition again (e.g. after choosing
+  /// another language). Returns the number of pages.
+  Future<int> retryAllOcr() => _db.transaction(() async {
+    await _db.customStatement('DELETE FROM page_text');
+    return _db.customUpdate(
+      'UPDATE pages SET ocr_status = 0, ocr_lines = NULL',
+      updates: {_db.pages},
+    );
+  });
+
   /// Queues [pageId] for text recognition again (e.g. after a failure).
   Future<void> retryOcr(String pageId) => _db.transaction(() async {
     await _db.customStatement('DELETE FROM page_text WHERE page_id = ?', [
@@ -718,6 +728,14 @@ class DocumentStore {
           [result.text, pageId],
         );
       });
+
+  /// Replaces the recognised text of [pageId] with the user's correction:
+  /// search and the PDF text layer use it from now on. Re-running OCR
+  /// replaces it again.
+  Future<void> saveEditedText(String pageId, String text) async {
+    final original = await readOcrLines(pageId) ?? const <OcrLine>[];
+    await saveOcr(pageId, OcrResult.edited(original, text));
+  }
 
   Future<void> markOcrFailed(String pageId) =>
       (_db.update(_db.pages)..where((p) => p.id.equals(pageId))).write(

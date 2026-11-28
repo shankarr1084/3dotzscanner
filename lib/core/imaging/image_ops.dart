@@ -177,6 +177,55 @@ class ImageOps {
             _encode(_fit(_decode(jpeg), level.maxSide), quality: level.quality),
       );
 
+  /// Width of a long image (pages stacked vertically).
+  static const longImageWidth = 1080;
+
+  /// Upper bound on a long image's pixels (~60 MB while composing), so a
+  /// long document can't exhaust memory on small phones.
+  static const longImageMaxPixels = 20000000;
+
+  /// Every page scaled to the same width and stacked top to bottom with a
+  /// thin grey gap, as one JPEG (no metadata). All the work runs in one
+  /// background isolate; pages are decoded one at a time, and very long
+  /// documents get a narrower image to stay within [longImageMaxPixels].
+  Future<Uint8List> longImage(List<Uint8List> pages) =>
+      Isolate.run(() => longImageSync(pages));
+
+  static Uint8List longImageSync(List<Uint8List> pages) {
+    if (pages.isEmpty) throw ArgumentError.value(pages, 'pages');
+    // Aspect ratios from the headers only (no full decode yet).
+    final aspects = [
+      for (final bytes in pages)
+        switch (img.findDecoderForData(bytes)?.startDecode(bytes)) {
+          null => throw const ImageDecodeException(),
+          final info => info.height / info.width,
+        },
+    ];
+    const gap = 12;
+    int heightFor(int w) =>
+        aspects.fold(0, (h, a) => h + (w * a).round()) +
+        gap * (pages.length - 1);
+    var width = longImageWidth;
+    while (width > 200 && width * heightFor(width) > longImageMaxPixels) {
+      width = (width * 0.9).round();
+    }
+    final canvas = img.Image(width: width, height: heightFor(width))
+      ..clear(img.ColorRgb8(200, 200, 200));
+    var y = 0;
+    for (final (i, bytes) in pages.indexed) {
+      final pageH = (width * aspects[i]).round();
+      final scaled = img.copyResize(
+        _decode(bytes),
+        width: width,
+        height: pageH,
+        interpolation: img.Interpolation.average,
+      );
+      img.compositeImage(canvas, scaled, dstX: 0, dstY: y);
+      y += pageH + gap;
+    }
+    return _encode(canvas, quality: 82);
+  }
+
   /// Strips metadata, bakes in the orientation and shrinks the image so its
   /// longest side is at most [maxSide] (imported photos can be 50 MP+).
   Future<Uint8List> fitAndSanitize(Uint8List bytes, int maxSide) =>

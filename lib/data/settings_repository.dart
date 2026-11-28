@@ -7,6 +7,9 @@ abstract final class SettingKeys {
 
   /// DocumentSort name for the home list.
   static const documentSort = 'documents.sort';
+
+  /// OcrLanguage name for text recognition.
+  static const ocrLanguage = 'ocr.language';
 }
 
 /// Preferences stored in the encrypted index database.

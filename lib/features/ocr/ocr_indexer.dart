@@ -19,6 +19,10 @@ class OcrIndexer {
   bool _again = false;
   bool _engineUnavailable = false;
 
+  /// The chosen language's model is still being installed (Android Play
+  /// services). Pages stay pending until [resume].
+  bool _waitingForModel = false;
+
   /// Completes when the current batch (if any) is done. For tests.
   Future<void> get idle async {
     while (_running != null) {
@@ -38,8 +42,16 @@ class OcrIndexer {
     await idle;
   }
 
+  /// Try again after a model download or a language change. Cheap when
+  /// there's nothing to do; call on app resume.
+  void resume() {
+    if (!_waitingForModel) return;
+    _waitingForModel = false;
+    _kick();
+  }
+
   void _kick() {
-    if (_engineUnavailable) return;
+    if (_engineUnavailable || _waitingForModel) return;
     if (_running != null) {
       _again = true;
       return;
@@ -65,6 +77,10 @@ class OcrIndexer {
           image.fillRange(0, image.length, 0);
           await _store.saveOcr(pageId, result);
         } on OcrException catch (e) {
+          if (e.code == 'model_unavailable') {
+            _waitingForModel = true;
+            return;
+          }
           if (e.code == 'unavailable') {
             // No native engine (e.g. tests, unsupported platform): leave
             // pages pending instead of marking them all failed.
