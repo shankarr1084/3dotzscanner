@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app.dart';
 import 'app/providers.dart';
 import 'core/config/flavor.dart';
+import 'core/licenses.dart';
 import 'core/logging/safe_logger.dart';
 import 'core/security/aes_gcm_encryption_service.dart';
 import 'core/security/db_key.dart';
@@ -35,6 +36,7 @@ import 'features/wipe/wipe_screens.dart';
 Future<void> bootstrap(Flavor flavor) async {
   WidgetsFlutterBinding.ensureInitialized();
   AppConfig.init(flavor);
+  registerNativeLicenses();
   await const SecureWindow().enable();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   await _startSession();

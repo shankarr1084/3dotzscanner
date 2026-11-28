@@ -138,6 +138,14 @@ class SettingsScreen extends ConsumerWidget {
               'The app has no network access, analytics or accounts.',
             ),
           ),
+          ListTile(
+            leading: const Icon(Icons.description_outlined),
+            title: const Text('Open-source licences'),
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: '3dotz Scanner',
+            ),
+          ),
           const ListTile(
             leading: Icon(Icons.warning_amber_outlined),
             title: Text('Device-bound encryption'),
