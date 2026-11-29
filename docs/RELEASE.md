@@ -17,7 +17,16 @@ xcrun devicectl device install app --device <id> build/ios/iphoneos/Runner.app
 ```
 (Or open `ios/Runner.xcworkspace`, pick the **Runner** scheme and your iPhone, then Product → Run.)
 First time only, on the iPhone: Settings → General → VPN & Device Management → your Apple ID → **Trust**. Developer Mode must be on (Settings → Privacy & Security).
-With a free Apple ID the app stops opening after **7 days**; run the two commands again to renew it (documents stay). An `.ipa` file can't be exported with a free account.
+With a free Apple ID the app stops opening after **7 days**; run the two commands again to renew it (documents stay). A signed `.ipa` for other iPhones can't be exported with a free account.
+
+**Unsigned `.ipa` for other people (Sideloadly).** Testers sign it with their own Apple ID (see `docs/USER_GUIDE.md`, iPhone way B):
+```
+flutter build ios --release --no-codesign
+rm -rf build/ios/sideload && mkdir -p build/ios/sideload/Payload
+cp -R build/ios/iphoneos/Runner.app build/ios/sideload/Payload/
+(cd build/ios/sideload && zip -qry 3dotz-Scanner-1.0.0-unsigned.ipa Payload)
+```
+Afterwards, `flutter build ios --release` (signed) again before installing on your own phone with `devicectl`.
 
 ---
 

@@ -2,6 +2,8 @@
 
 A secure document scanner for iOS and Android that does everything on the device, built with Flutter. Every page and PDF is encrypted with AES-256-GCM before it touches disk. There is no network access, no analytics and no accounts.
 
+- **User guide** (installing the test APK/IPA, every feature): [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md); demo video script: [`docs/DEMO_VIDEO_SCRIPT.md`](docs/DEMO_VIDEO_SCRIPT.md)
+- Building and releasing: [`docs/RELEASE.md`](docs/RELEASE.md)
 - Architecture and security model: [`docs/ADR-0001-framework-and-security.md`](docs/ADR-0001-framework-and-security.md)
 - Native project setup (flavors, manifest, FLAG_SECURE, iOS cover): [`docs/NATIVE_SNIPPETS.md`](docs/NATIVE_SNIPPETS.md)
 - Manual setup checklist: [`docs/NEXT_STEPS.md`](docs/NEXT_STEPS.md)
