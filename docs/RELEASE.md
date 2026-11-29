@@ -1,4 +1,27 @@
-# Building the store files (Android `.aab`, iOS `.ipa`)
+# Building the app
+
+## Testing on your own phones (no store accounts needed)
+
+**Android APK.** Signed with the built-in debug key; installs on any phone:
+```
+flutter build apk --release --split-per-abi --flavor androidPlayStore -t lib/main_android_playstore.dart
+```
+Use `build/app/outputs/flutter-apk/app-arm64-v8a-androidplaystore-release.apk` (every phone from the last ~8 years). Copy it to the phone (USB, Google Drive, email to yourself), open it, and allow "Install unknown apps" for the app you opened it from. Or with a USB cable and USB debugging on: `adb install -r <apk>`.
+A Play Store build later is signed with a different key, so uninstall this test version first (that deletes its documents; make an encrypted backup if you need them).
+
+**iPhone (free Apple ID).** The `Runner` scheme builds the development app `com.threedotz.scanner.dev`, signed with the team in the git-ignored `ios/Flutter/LocalSigning.xcconfig` (`DEVELOPMENT_TEAM[config=Release] = <your team ID>` and the same for Debug/Profile; Xcode → Settings → Accounts shows it). The separate ID keeps the store ID `com.threedotz.scanner` free for a paid account later.
+```
+flutter build ios --release
+xcrun devicectl list devices                     # find the iPhone's identifier
+xcrun devicectl device install app --device <id> build/ios/iphoneos/Runner.app
+```
+(Or open `ios/Runner.xcworkspace`, pick the **Runner** scheme and your iPhone, then Product → Run.)
+First time only, on the iPhone: Settings → General → VPN & Device Management → your Apple ID → **Trust**. Developer Mode must be on (Settings → Privacy & Security).
+With a free Apple ID the app stops opening after **7 days**; run the two commands again to renew it (documents stay). An `.ipa` file can't be exported with a free account.
+
+---
+
+# Store files (Android `.aab`, iOS `.ipa`)
 
 Two kinds of files go to the stores:
 

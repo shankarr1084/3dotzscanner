@@ -1,1 +1,4 @@
 #include "Generated.xcconfig"
+
+// Optional, git-ignored: your own signing team for running on a device.
+#include? "LocalSigning.xcconfig"

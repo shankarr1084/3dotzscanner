@@ -15,3 +15,7 @@ coverage/
 key.properties
 google-services.json
 GoogleService-Info.plist
+
+# Personal signing team for local device builds (see docs/RELEASE.md)
+ios/Flutter/LocalSigning.xcconfig
+android/.kotlin/
