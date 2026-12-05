@@ -15,6 +15,7 @@ import VisionKit
   private var pdfChannel: FlutterMethodChannel?
   private var printChannel: FlutterMethodChannel?
   private var qrChannel: FlutterMethodChannel?
+  private var diagnosticsChannel: FlutterMethodChannel?
   private let qrScanner = QrScanner()
   private let filePicker = FilePicker()
   private let pdfImporter = PdfImporter()
@@ -75,6 +76,30 @@ import VisionKit
       }
     }
     ocrChannel = ocr
+
+    // Dart: lib/core/logging/error_log.dart (DeviceInfo)
+    let diagnostics = FlutterMethodChannel(
+      name: "com.threedotz.scanner/diagnostics", binaryMessenger: messenger)
+    diagnostics.setMethodCallHandler { call, result in
+      guard call.method == "info" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      var system = utsname()
+      uname(&system)
+      let model = withUnsafeBytes(of: &system.machine) { raw in
+        String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+      }
+      let info = Bundle.main.infoDictionary ?? [:]
+      let version = info["CFBundleShortVersionString"] as? String ?? "?"
+      let build = info["CFBundleVersion"] as? String ?? "?"
+      result([
+        "appVersion": "\(version) (\(build))",
+        "model": model,  // e.g. iPhone15,4 = iPhone 15
+        "os": "iOS \(UIDevice.current.systemVersion)",
+      ])
+    }
+    diagnosticsChannel = diagnostics
 
     // Dart: lib/core/security/sensitive_clipboard.dart
     let clipboard = FlutterMethodChannel(

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/imaging/image_ops.dart';
+import '../core/logging/error_log.dart';
 import '../data/document_repository.dart';
 import '../data/document_store.dart';
 import '../data/settings_repository.dart';
@@ -63,6 +64,9 @@ final eraseAllDataProvider = Provider<Future<void> Function()>(
 final settingsRepositoryProvider = Provider<SettingsRepository>(
   (ref) => _overridden(),
 );
+
+/// The on-phone error log (in memory only unless overridden in bootstrap).
+final errorLogProvider = Provider<ErrorLog>((ref) => ErrorLog.memory());
 
 // ---- data ------------------------------------------------------------------
 

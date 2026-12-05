@@ -26,6 +26,7 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.provider.OpenableColumns
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
 import com.google.mlkit.common.MlKitException
@@ -50,6 +51,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 // FlutterFragmentActivity: local_auth's BiometricPrompt needs a FragmentActivity.
@@ -124,6 +126,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashRecorder.install(File(filesDir, NATIVE_CRASH_FILE))
         // Secure before the first frame, so no screenshot, screen recording or
         // recents thumbnail can capture document content during startup.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -388,6 +391,25 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        // Dart: lib/core/logging/error_log.dart (DeviceInfo)
+        MethodChannel(messenger, DIAGNOSTICS_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method != "info") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            @Suppress("DEPRECATION")
+            val pkg = packageManager.getPackageInfo(packageName, 0)
+            @Suppress("DEPRECATION")
+            val build = if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
+            result.success(
+                mapOf(
+                    "appVersion" to "${pkg.versionName} ($build)",
+                    "model" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                    "os" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                ),
+            )
+        }
+
         // Dart: lib/core/security/sensitive_clipboard.dart
         MethodChannel(messenger, CLIPBOARD_CHANNEL).setMethodCallHandler { call, result ->
             if (call.method != "copySensitive") {
@@ -644,6 +666,10 @@ class MainActivity : FlutterFragmentActivity() {
         const val PDF_CHANNEL = "com.threedotz.scanner/pdf"
         const val PRINT_CHANNEL = "com.threedotz.scanner/print"
         const val QR_CHANNEL = "com.threedotz.scanner/qr"
+        const val DIAGNOSTICS_CHANNEL = "com.threedotz.scanner/diagnostics"
+
+        /** Read by ErrorLog (Dart) at the next start; see CrashRecorder. */
+        const val NATIVE_CRASH_FILE = "native_crash.jsonl"
         const val INCOMING_DIR = "incoming"
         const val EXTRA_HANDLED = "com.threedotz.scanner.HANDLED"
         const val MAX_INCOMING = 100
@@ -701,5 +727,43 @@ private class PdfBytesAdapter(
     override fun onFinish() {
         pdf.fill(0)
         done()
+    }
+}
+
+/**
+ * Records crashes in Kotlin/Java code (which end the process before Dart
+ * can see them) to [file], one JSON line each, then lets Android handle the
+ * crash as usual. Dart's ErrorLog imports and deletes the file at the next
+ * start. Stays on the device; shared only by the user.
+ */
+private class CrashRecorder(
+    private val file: File,
+    private val previous: Thread.UncaughtExceptionHandler?,
+) : Thread.UncaughtExceptionHandler {
+    override fun uncaughtException(thread: Thread, error: Throwable) {
+        try {
+            if (!file.exists() || file.length() < MAX_BYTES) {
+                val line = JSONObject()
+                    .put("t", System.currentTimeMillis())
+                    .put("type", error.javaClass.name)
+                    .put("msg", error.message ?: "")
+                    .put("stack", Log.getStackTraceString(error).take(MAX_STACK))
+                file.appendText(line.toString() + "\n")
+            }
+        } catch (_: Throwable) {
+            // Never let recording hide the original crash.
+        }
+        previous?.uncaughtException(thread, error)
+    }
+
+    companion object {
+        private const val MAX_BYTES = 64_000L
+        private const val MAX_STACK = 6_000
+
+        fun install(file: File) {
+            val current = Thread.getDefaultUncaughtExceptionHandler()
+            if (current is CrashRecorder) return
+            Thread.setDefaultUncaughtExceptionHandler(CrashRecorder(file, current))
+        }
     }
 }

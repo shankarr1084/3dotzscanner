@@ -139,6 +139,7 @@ Deleted documents stay here for **30 days** (still encrypted). **Restore** them,
 - **Delete saved signature**.
 - **Create encrypted backup** / **Restore from backup** (see below).
 - **Erase all data**: hold the button to destroy the encryption key and every document. Cannot be undone.
+- **Share error report**: if something went wrong, send this to the developer (WhatsApp, email…). It lists the errors the app recorded, the app version and the phone model, and contains **no document content, file names or passwords**. **Clear error log** empties it.
 - **Open-source licences**.
 
 ### Backup and moving to a new phone
@@ -171,4 +172,6 @@ Documents are encrypted with a key that lives **only on this phone**. They are n
 | QR button missing on iPhone | QR scanning needs iOS 16 or newer. |
 | Camera doesn't open | Allow camera: *Settings → 3dotz Scanner → Camera* (iPhone) / *Settings → Apps → 3dotz Scanner → Permissions* (Android). |
 | Text not found in search | Check *Settings → Text recognition language* matches the document, then *Recognise again* on the page. |
+| App shows *"3dotz Scanner could not start"* | Tap **Share error report** and send it to the developer, then **Try again**. Your documents are not changed. |
+| Something else goes wrong | *Settings → Share error report* and send it to the developer, with a few words on what you were doing. |
 | Forgot the backup password | It can't be recovered. Make a new backup from the phone that still has the documents. |

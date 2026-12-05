@@ -5,6 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/logging/error_log.dart';
+import '../../core/logging/error_report.dart';
+import '../../core/ui/share_origin.dart';
 import '../../data/settings_repository.dart';
 import '../annotate/signature_pad_sheet.dart';
 import '../documents/document_actions.dart';
@@ -129,6 +132,8 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () =>
                 showEraseAllDialog(context, ref.read(eraseAllDataProvider)),
           ),
+          const _SectionHeader('Help'),
+          _ErrorReportTiles(log: ref.watch(errorLogProvider)),
           const _SectionHeader('Privacy'),
           const ListTile(
             leading: Icon(Icons.shield_outlined),
@@ -248,6 +253,55 @@ class _SectionHeader extends StatelessWidget {
       style: Theme.of(context).textTheme.labelLarge?.copyWith(
         color: Theme.of(context).colorScheme.primary,
       ),
+    ),
+  );
+}
+
+/// "Share error report" and "Clear error log" (see ErrorLog).
+class _ErrorReportTiles extends StatelessWidget {
+  const _ErrorReportTiles({required this.log});
+  final ErrorLog log;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: log.count,
+    builder: (context, n, _) => Column(
+      children: [
+        Builder(
+          builder: (tileContext) => ListTile(
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('Share error report'),
+            subtitle: Text(
+              n == 0
+                  ? 'No errors recorded'
+                  : '$n ${n == 1 ? 'error' : 'errors'} recorded. Send the '
+                        'report to the developer; it contains no document '
+                        'content.',
+            ),
+            enabled: n > 0,
+            onTap: () async {
+              try {
+                await shareErrorReport(log, origin: shareOriginOf(tileContext));
+              } on Exception catch (e, s) {
+                log.record(e, s, context: 'share_report');
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Sharing failed. Please try again.'),
+                    ),
+                  );
+                }
+              }
+            },
+          ),
+        ),
+        if (n > 0)
+          ListTile(
+            leading: const Icon(Icons.clear_all),
+            title: const Text('Clear error log'),
+            onTap: log.clear,
+          ),
+      ],
     ),
   );
 }

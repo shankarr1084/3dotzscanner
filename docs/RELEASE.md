@@ -95,6 +95,8 @@ keytool -printcert -jarfile build/app/outputs/bundle/androidPlayStoreRelease/app
 ```
 It must show your name, not `CN=Android Debug`.
 
+Keep `build/app/outputs/mapping/androidPlayStoreRelease/mapping.txt` from every build you hand out (e.g. next to the APK as `mapping-1.0.0+1.txt`). Android crash lines in error reports are shortened by R8; this file turns them back into readable class names. (Dart errors and iOS reports are readable as they are.) Play Console accepts the same file for its crash reports.
+
 Check that the release has no network permission (the app's promise):
 ```
 grep -c INTERNET build/app/intermediates/merged_manifests/androidPlayStoreRelease/processAndroidPlayStoreReleaseManifest/AndroidManifest.xml

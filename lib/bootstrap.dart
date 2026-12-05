@@ -10,7 +10,10 @@ import 'app.dart';
 import 'app/providers.dart';
 import 'core/config/flavor.dart';
 import 'core/licenses.dart';
+import 'core/logging/error_log.dart';
+import 'core/logging/error_report.dart';
 import 'core/logging/safe_logger.dart';
+import 'core/logging/startup_failed_app.dart';
 import 'core/security/aes_gcm_encryption_service.dart';
 import 'core/security/db_key.dart';
 import 'core/security/key_store.dart';
@@ -32,14 +35,39 @@ import 'features/share/share_service.dart';
 import 'features/wipe/panic_wipe.dart';
 import 'features/wipe/wipe_screens.dart';
 
+/// The on-phone error log; opened first so startup errors are recorded too.
+ErrorLog _errors = ErrorLog.memory();
+
 /// One-time platform setup, then the first session.
 Future<void> bootstrap(Flavor flavor) async {
   WidgetsFlutterBinding.ensureInitialized();
-  AppConfig.init(flavor);
-  registerNativeLicenses();
-  await const SecureWindow().enable();
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  await _startSession();
+  try {
+    _errors = await ErrorLog.open(await getApplicationSupportDirectory());
+  } on Object catch (e) {
+    SafeLogger.event('error_log_unavailable', errorType: e);
+  }
+  installErrorHandlers(_errors);
+  try {
+    AppConfig.init(flavor);
+    registerNativeLicenses();
+    await const SecureWindow().enable();
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  } on Object catch (e, s) {
+    // Cosmetic or protective extras; the app can still work without them.
+    _errors.record(e, s, context: 'startup_setup');
+  }
+  await _startSessionSafely();
+}
+
+/// [_startSession], showing [StartupFailedApp] instead of a frozen start
+/// screen if it fails.
+Future<void> _startSessionSafely() async {
+  try {
+    await _startSession();
+  } on Object catch (e, s) {
+    _errors.record(e, s, context: 'startup');
+    runApp(StartupFailedApp(log: _errors, onRetry: _startSessionSafely));
+  }
 }
 
 /// Composition root: builds the services and hands them to Riverpod. Runs
@@ -70,7 +98,8 @@ Future<void> _startSession() async {
   );
   Future<void> afterWipe() async {
     PaintingBinding.instance.imageCache.clear();
-    runApp(const WipedApp(onStartAgain: _startSession));
+    await _errors.clear(); // its file was erased with everything else
+    runApp(const WipedApp(onStartAgain: _startSessionSafely));
   }
 
   // An "Erase all data" that was interrupted (app killed) finishes first.
@@ -79,8 +108,8 @@ Future<void> _startSession() async {
   final Uint8List dbKey;
   try {
     dbKey = await DbKeyDerivation(keyStore).deriveKey();
-  } on KeyUnavailableException {
-    SafeLogger.event('startup_key_unavailable');
+  } on KeyUnavailableException catch (e, s) {
+    _errors.record(e, s, context: 'startup_key_unavailable');
     runApp(
       KeyUnavailableApp(
         onErase: () async {
@@ -165,6 +194,7 @@ Future<void> _startSession() async {
         appLockProvider.overrideWithValue(lock),
         ocrLanguageProvider.overrideWithValue(ocrLanguage),
         ocrIndexerProvider.overrideWithValue(indexer),
+        errorLogProvider.overrideWithValue(_errors),
       ],
       child: const ScannerApp(),
     ),

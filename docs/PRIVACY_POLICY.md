@@ -34,6 +34,10 @@ Files only leave the app when **you** share, print or export them, to the app or
 
 Encrypted backups are password-protected files that you save where you choose. We never see them.
 
+## Error reports
+
+If the app runs into an error, it keeps a short technical record on your device (the type of error, where in the app's code it happened, the app version, the phone model and system version). It never contains your documents, their text, file names or passwords. It is never sent automatically: it leaves your device only if **you** tap *Share error report* and choose where to send it. *Settings → Clear error log* and *Erase all data* delete it.
+
 ## Children
 
 The app does not collect data from anyone, including children.
