@@ -66,6 +66,7 @@ Future<void> _startSessionSafely() async {
     await _startSession();
   } on Object catch (e, s) {
     _errors.record(e, s, context: 'startup');
+    await _errors.flush(); // stored now, in case the app is closed next
     runApp(StartupFailedApp(log: _errors, onRetry: _startSessionSafely));
   }
 }

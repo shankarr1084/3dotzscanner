@@ -51,6 +51,22 @@ void main() {
     await log.flush();
   });
 
+  test('bursts are written once and the file stays small', () async {
+    final log = await open();
+    final file = File('${dir.path}/${ErrorLog.fileName}');
+    final hugeStack = StackTrace.fromString(
+      List.generate(200, (i) => '#$i ${'x' * 300}').join('\n'),
+    );
+    for (var i = 0; i < 500; i++) {
+      log.record(StateError('e$i ${'y' * 2000}'), hugeStack, context: 'x$i');
+    }
+    // Nothing written yet: the burst is stored together.
+    expect(file.existsSync(), isFalse);
+    await log.flush();
+    expect(log.entries, hasLength(ErrorLog.maxEntries));
+    expect(file.lengthSync(), lessThan(300 * 1024));
+  });
+
   test('redacts quoted text and file paths', () {
     expect(
       ErrorLog.redact(

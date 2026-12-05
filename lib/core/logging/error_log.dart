@@ -106,9 +106,16 @@ class ErrorLog {
   /// storage can't be found).
   ErrorLog.memory() : this._(null, '?');
 
+  // Size limits: at most [maxEntries] entries of at most ~4.5 KB each, so
+  // the file never exceeds about 0.25 MB however often errors happen.
   static const maxEntries = 50;
   static const _maxStackLines = 30;
+  static const _maxStackChars = 4000;
   static const _maxMessage = 300;
+
+  /// Errors that come in bursts are written to storage together, at most
+  /// once per [writeDelay], instead of rewriting the file for each one.
+  static const writeDelay = Duration(seconds: 2);
   static const fileName = 'error_log.jsonl';
 
   /// Written by the Android crash recorder (MainActivity) when Kotlin code
@@ -119,6 +126,7 @@ class ErrorLog {
   final String _appVersion;
   final List<ErrorEntry> _entries = [];
   Future<void> _writes = Future.value();
+  Timer? _writeTimer;
 
   /// Number of recorded errors, for the Settings entry.
   final ValueNotifier<int> count = ValueNotifier(0);
@@ -171,7 +179,7 @@ class ErrorLog {
         );
       }
       await file.delete();
-      _persist();
+      await flush();
     } on Object catch (e) {
       SafeLogger.event('native_crash_unreadable', errorType: e);
       try {
@@ -197,7 +205,12 @@ class ErrorLog {
         appVersion: _appVersion,
       ),
     );
-    _persist();
+    if (_file != null) {
+      _writeTimer ??= Timer(writeDelay, () {
+        _writeTimer = null;
+        _writeNow();
+      });
+    }
   }
 
   void _add(ErrorEntry e) {
@@ -218,14 +231,24 @@ class ErrorLog {
   Future<void> clear() async {
     _entries.clear();
     count.value = 0;
-    _persist();
+    _writeTimer?.cancel();
+    _writeTimer = null;
+    _writeNow();
     await _writes;
   }
 
-  /// Waits for pending writes (tests, and before showing a report).
-  Future<void> flush() => _writes;
+  /// Writes pending entries now and waits until they are stored (after a
+  /// startup failure, before sharing a report, in tests).
+  Future<void> flush() {
+    if (_writeTimer != null) {
+      _writeTimer!.cancel();
+      _writeTimer = null;
+      _writeNow();
+    }
+    return _writes;
+  }
 
-  void _persist() {
+  void _writeNow() {
     final file = _file;
     if (file == null) return;
     final text = _entries.map((e) => '${jsonEncode(e.toJson())}\n').join();
@@ -275,11 +298,16 @@ class ErrorLog {
 
   static String _trimStack(String stack) {
     final lines = stack.trimRight().split('\n');
-    if (lines.length <= _maxStackLines) return lines.join('\n');
-    return [
-      ...lines.take(_maxStackLines),
-      '… ${lines.length - _maxStackLines} more lines',
-    ].join('\n');
+    var out = lines.length <= _maxStackLines
+        ? lines.join('\n')
+        : [
+            ...lines.take(_maxStackLines),
+            '… ${lines.length - _maxStackLines} more lines',
+          ].join('\n');
+    if (out.length > _maxStackChars) {
+      out = '${out.substring(0, _maxStackChars)}\n…';
+    }
+    return out;
   }
 
   static final _quoted = RegExp(r'''(["'])(?:(?!\1).)*\1''');
