@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scanner/core/security/db_key.dart';
@@ -67,6 +69,20 @@ void main() {
     expect(a, hasLength(32));
     expect(a, b);
     expect(a, isNot(master));
+  });
+
+  test('derived key matches the earlier empty-salt derivation', () async {
+    // Databases created before the explicit zero salt must still open.
+    final store = MemoryKeyStore();
+    final legacy = await Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
+      secretKey: await store.masterKey(),
+      info: utf8.encode('3dz-index-db-v1'),
+      nonce: const [],
+    );
+    expect(
+      await DbKeyDerivation(store).deriveKey(),
+      await legacy.extractBytes(),
+    );
   });
 
   test('pragma value is a raw hex key', () {
