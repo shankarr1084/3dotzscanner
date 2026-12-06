@@ -1,13 +1,46 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/logging/safe_logger.dart';
 import 'scan_flow.dart';
 
 typedef ScanFn = Future<ScanResult?> Function();
 typedef CleanFn = Future<void> Function();
+
+/// Asks for camera access on Android before a camera scan. Google's scanner
+/// doesn't need it, but the plugin's fallback scanner (used when Google's
+/// is unavailable) opens the camera app, which Android blocks without it.
+/// The scan goes ahead either way.
+///
+/// Also records in the error log why Google's scanner can't start, if it
+/// can't (the plugin switches to its fallback without saying why).
+Future<void> requestAndroidCameraPermission() async {
+  if (!Platform.isAndroid) return;
+  const channel = MethodChannel('com.threedotz.scanner/camera');
+  try {
+    await channel.invokeMethod<bool>('requestPermission');
+    final problem = await channel.invokeMethod<String>('googleScannerStatus');
+    if (problem != null) {
+      SafeLogger.event(
+        'google_scanner_unavailable',
+        errorType: GoogleScannerUnavailable(problem),
+      );
+    }
+  } on PlatformException catch (e, s) {
+    SafeLogger.event('camera_permission_failed', errorType: e, stack: s);
+  }
+}
+
+/// Why Google's document scanner couldn't start (e.g. Google Play services
+/// missing or too old); scanning then uses the plugin's fallback.
+class GoogleScannerUnavailable implements Exception {
+  const GoogleScannerUnavailable(this.reason);
+  final String reason;
+  @override
+  String toString() => 'GoogleScannerUnavailable: $reason';
+}
 
 /// [PageCapture] over cunning_document_scanner (ML Kit Document Scanner on
 /// Android, VisionKit on iOS).
@@ -20,27 +53,35 @@ class CunningPageCapture implements PageCapture {
   CunningPageCapture.camera({this.maxPages = 50})
     : _scan = null,
       _source = ScannerSource.camera,
-      _clean = CunningDocumentScanner.cleanCache;
+      _clean = CunningDocumentScanner.cleanCache,
+      _beforeScan = requestAndroidCameraPermission;
 
   CunningPageCapture.gallery({this.maxPages = 50})
     : _scan = null,
       _source = ScannerSource.gallery,
-      _clean = CunningDocumentScanner.cleanCache;
+      _clean = CunningDocumentScanner.cleanCache,
+      _beforeScan = null;
 
   /// For tests.
-  CunningPageCapture.custom({required ScanFn scan, required CleanFn clean})
-    : _scan = scan,
-      _source = ScannerSource.camera,
-      _clean = clean,
-      maxPages = 50;
+  CunningPageCapture.custom({
+    required ScanFn scan,
+    required CleanFn clean,
+    Future<void> Function()? beforeScan,
+  }) : _scan = scan,
+       _source = ScannerSource.camera,
+       _clean = clean,
+       _beforeScan = beforeScan,
+       maxPages = 50;
 
   final ScanFn? _scan;
   final ScannerSource _source;
   final CleanFn _clean;
+  final Future<void> Function()? _beforeScan;
   final int maxPages;
 
   @override
   Future<List<Uint8List>?> capture() async {
+    await _beforeScan?.call();
     ScanResult? result;
     try {
       result =

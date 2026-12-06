@@ -54,4 +54,18 @@ void main() {
     expect(a.existsSync(), isFalse);
     expect(cleaned, 1);
   });
+
+  test('asks for camera access before the scan starts', () async {
+    final order = <String>[];
+    final capture = CunningPageCapture.custom(
+      beforeScan: () async => order.add('permission'),
+      scan: () async {
+        order.add('scan');
+        return null;
+      },
+      clean: () async => cleaned++,
+    );
+    await capture.capture();
+    expect(order, ['permission', 'scan']);
+  });
 }

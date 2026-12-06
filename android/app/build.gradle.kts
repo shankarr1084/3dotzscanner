@@ -94,4 +94,7 @@ dependencies {
     // inside Google Play services, so the app needs no camera permission
     // for it and bundles no model.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Same version cunning_document_scanner ships; used directly only to
+    // report why Google's scanner is unavailable (MainActivity).
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 }

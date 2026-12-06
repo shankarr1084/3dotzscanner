@@ -169,6 +169,8 @@ Documents are encrypted with a key that lives **only on this phone**. They are n
 | iPhone: *"no longer available"* after a week | Re-install with the same method (A or B). Documents stay. |
 | iPhone: Sideloadly *"Developer Mode"* error | *Settings → Privacy & Security → Developer Mode* → on → restart. |
 | iPhone: Sideloadly *"maximum number of apps"* | Free Apple IDs allow 3 sideloaded apps; remove one (or wait a week). |
+| Android: Scan opens the phone's plain camera app instead of Google's scanner | Google Play services is out of date. Play Store → search *Google Play services* → **Update** (or Settings → Apps → Google Play services → App details). Scanning still works meanwhile. |
+| Android: *"Camera access is needed to scan"* | Settings → Apps → 3dotz Scanner → Permissions → Camera → *Allow only while using the app*. |
 | QR button missing on iPhone | QR scanning needs iOS 16 or newer. |
 | Camera doesn't open | Allow camera: *Settings → 3dotz Scanner → Camera* (iPhone) / *Settings → Apps → 3dotz Scanner → Permissions* (Android). |
 | Text not found in search | Check *Settings → Text recognition language* matches the document, then *Recognise again* on the page. |

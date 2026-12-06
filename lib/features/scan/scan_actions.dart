@@ -43,7 +43,7 @@ Future<List<String>> runScan(
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          e.code == 'permission_denied'
+          e.code == 'permission_denied' || e.message.contains('opening camera')
               ? 'Camera access is needed to scan. Allow it in Settings.'
               : 'The scanner could not start.',
         ),

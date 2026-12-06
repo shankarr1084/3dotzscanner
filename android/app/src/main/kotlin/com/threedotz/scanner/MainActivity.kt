@@ -1,11 +1,13 @@
 package com.threedotz.scanner
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -34,6 +36,8 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.vision.text.TextRecognition
@@ -89,6 +93,15 @@ class MainActivity : FlutterFragmentActivity() {
     private var clearClipboard: Runnable? = null
     private val io = Executors.newSingleThreadExecutor()
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingCamera: MethodChannel.Result? = null
+
+    // The document scanner's fallback (used when Google's scanner is not
+    // available) opens the camera app, which Android refuses unless the
+    // CAMERA permission this app declares has been granted.
+    private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        pendingCamera?.success(granted)
+        pendingCamera = null
+    }
     private var pendingPickMany: MethodChannel.Result? = null
     private var filesChannel: MethodChannel? = null
 
@@ -391,6 +404,35 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        // Dart: lib/features/scan/cunning_page_capture.dart
+        MethodChannel(messenger, CAMERA_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "googleScannerStatus") {
+                // The scanner plugin silently switches to its fallback when
+                // Google's scanner can't start; this reports why (null: OK).
+                try {
+                    GmsDocumentScanning.getClient(GmsDocumentScannerOptions.Builder().build())
+                        .getStartScanIntent(this)
+                        .addOnSuccessListener { result.success(null) }
+                        .addOnFailureListener { e -> result.success("${e.javaClass.simpleName}: ${e.message}") }
+                } catch (e: Exception) {
+                    result.success("${e.javaClass.simpleName}: ${e.message}")
+                }
+                return@setMethodCallHandler
+            }
+            if (call.method != "requestPermission") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                result.success(true)
+            } else if (pendingCamera != null) {
+                result.error("busy", null, null)
+            } else {
+                pendingCamera = result
+                requestCamera.launch(Manifest.permission.CAMERA)
+            }
+        }
+
         // Dart: lib/core/logging/error_log.dart (DeviceInfo)
         MethodChannel(messenger, DIAGNOSTICS_CHANNEL).setMethodCallHandler { call, result ->
             if (call.method != "info") {
@@ -667,6 +709,7 @@ class MainActivity : FlutterFragmentActivity() {
         const val PRINT_CHANNEL = "com.threedotz.scanner/print"
         const val QR_CHANNEL = "com.threedotz.scanner/qr"
         const val DIAGNOSTICS_CHANNEL = "com.threedotz.scanner/diagnostics"
+        const val CAMERA_CHANNEL = "com.threedotz.scanner/camera"
 
         /** Read by ErrorLog (Dart) at the next start; see CrashRecorder. */
         const val NATIVE_CRASH_FILE = "native_crash.jsonl"
