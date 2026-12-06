@@ -9,6 +9,8 @@ flutter build apk --release --split-per-abi --flavor androidPlayStore -t lib/mai
 Use `build/app/outputs/flutter-apk/app-arm64-v8a-androidplaystore-release.apk` (every phone from the last ~8 years). Copy it to the phone (USB, Google Drive, email to yourself), open it, and allow "Install unknown apps" for the app you opened it from. Or with a USB cable and USB debugging on: `adb install -r <apk>`.
 A Play Store build later is signed with a different key, so uninstall this test version first (that deletes its documents; make an encrypted backup if you need them).
 
+**Screenshots are allowed in these test builds**, so testers can take screenshots and record demo videos. Store builds (below) add `--dart-define=BLOCK_SCREENSHOTS=true`, which blocks screenshots and screen recording on Android and covers the app while the iPhone screen is recorded or mirrored. Add the same flag to a test build to check that protection.
+
 **iPhone (free Apple ID).** The `Runner` scheme builds the development app `com.threedotz.scanner.dev`, signed with the team in the git-ignored `ios/Flutter/LocalSigning.xcconfig` (`DEVELOPMENT_TEAM[config=Release] = <your team ID>` and the same for Debug/Profile; Xcode → Settings → Accounts shows it). The separate ID keeps the store ID `com.threedotz.scanner` free for a paid account later.
 ```
 flutter build ios --release
@@ -83,7 +85,7 @@ export ANDROID_KEY_ALIAS=upload
 read -s ANDROID_KEYSTORE_PASSWORD; export ANDROID_KEYSTORE_PASSWORD
 export ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"   # same unless you chose a different key password
 
-flutter build appbundle --release --flavor androidPlayStore -t lib/main_android_playstore.dart
+flutter build appbundle --release --flavor androidPlayStore -t lib/main_android_playstore.dart --dart-define=BLOCK_SCREENSHOTS=true
 ```
 (`read -s` asks for the password without showing it or saving it in your shell history.)
 
@@ -132,7 +134,7 @@ You need: a Mac with Xcode (done), and an **Apple Developer Program** membership
 ### 2b. Build
 
 ```
-flutter build ipa --release --flavor iosAppStore -t lib/main_ios_appstore.dart
+flutter build ipa --release --flavor iosAppStore -t lib/main_ios_appstore.dart --dart-define=BLOCK_SCREENSHOTS=true
 ```
 Output: `build/ios/ipa/*.ipa` (and an Xcode archive in `build/ios/archive/`).
 

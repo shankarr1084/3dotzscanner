@@ -31,6 +31,7 @@ jobs:
         run: >
           flutter build appbundle --release --flavor androidPlayStore
           -t lib/main_android_playstore.dart
+          --dart-define=BLOCK_SCREENSHOTS=true
           --build-name="${GITHUB_REF_NAME#android-v}"
           --build-number="${{ github.run_number }}"
           --obfuscate --split-debug-info=build/symbols

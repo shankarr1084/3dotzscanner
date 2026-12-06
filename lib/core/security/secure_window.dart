@@ -1,5 +1,12 @@
 import 'package:flutter/services.dart';
 
+/// Whether screenshots and screen recordings of the app are blocked
+/// (Android) or covered (iOS). Off in test builds so testers can take
+/// screenshots and record demos; store builds turn it on with
+/// `--dart-define=BLOCK_SCREENSHOTS=true` (docs/RELEASE.md, release
+/// workflows). The native side protects the first frames either way.
+const blockScreenshots = bool.fromEnvironment('BLOCK_SCREENSHOTS');
+
 /// Toggles OS-level screenshot/recording protection.
 /// Android: FLAG_SECURE. iOS: native side covers the window in the app switcher
 /// (see docs/NATIVE_SNIPPETS.md for the platform handlers).

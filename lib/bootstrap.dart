@@ -51,7 +51,9 @@ Future<void> bootstrap(Flavor flavor) async {
   try {
     AppConfig.init(flavor);
     registerNativeLicenses();
-    await const SecureWindow().enable();
+    await (blockScreenshots
+        ? const SecureWindow().enable()
+        : const SecureWindow().disable());
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   } on Object catch (e, s) {
     // Cosmetic or protective extras; the app can still work without them.

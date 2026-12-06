@@ -61,6 +61,7 @@ jobs:
         run: >
           flutter build ipa --release --flavor iosAppStore
           -t lib/main_ios_appstore.dart
+          --dart-define=BLOCK_SCREENSHOTS=true
           --build-name="${GITHUB_REF_NAME#ios-v}"
           --build-number="${{ github.run_number }}"
           --export-options-plist=ios/ExportOptions.plist
