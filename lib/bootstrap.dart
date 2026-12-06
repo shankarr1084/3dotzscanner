@@ -47,6 +47,7 @@ Future<void> bootstrap(Flavor flavor) async {
     SafeLogger.event('error_log_unavailable', errorType: e);
   }
   installErrorHandlers(_errors);
+  SafeLogger.sink = _errors.record;
   try {
     AppConfig.init(flavor);
     registerNativeLicenses();

@@ -21,7 +21,7 @@ Future<void> scanQrCode(BuildContext context, WidgetRef ref) async {
         .read(appLockProvider)
         .whileSuspended(ref.read(qrScannerProvider).scan);
   } on QrScanException catch (e) {
-    SafeLogger.event('qr_scan_failed_${e.failure.name}');
+    SafeLogger.event('qr_scan_failed', errorType: e);
     messenger.showSnackBar(
       SnackBar(
         content: Text(switch (e.failure) {

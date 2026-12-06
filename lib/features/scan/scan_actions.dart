@@ -38,8 +38,8 @@ Future<List<String>> runScan(
       ),
       repository: ref.read(documentRepositoryProvider),
     ).run();
-  } on CunningDocumentScannerException catch (e) {
-    SafeLogger.event('scan_failed_${e.code ?? 'unknown'}');
+  } on CunningDocumentScannerException catch (e, s) {
+    SafeLogger.event('scan_failed', errorType: e, stack: s);
     messenger.showSnackBar(
       SnackBar(
         content: Text(
@@ -53,8 +53,8 @@ Future<List<String>> runScan(
     messenger.showSnackBar(
       const SnackBar(content: Text('Encryption key unavailable. Try again.')),
     );
-  } on Exception catch (e) {
-    SafeLogger.event('scan_failed', errorType: e);
+  } on Exception catch (e, s) {
+    SafeLogger.event('scan_failed', errorType: e, stack: s);
     messenger.showSnackBar(
       const SnackBar(content: Text('Scanning failed. Please try again.')),
     );

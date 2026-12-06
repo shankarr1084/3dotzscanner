@@ -5,8 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'safe_logger.dart';
-
 /// App version, phone model and system version for error reports, from the
 /// native side (`com.threedotz.scanner/diagnostics`).
 class DeviceInfo {
@@ -150,7 +148,7 @@ class ErrorLog {
         }
       }
     } on Object catch (e) {
-      SafeLogger.event('error_log_unreadable', errorType: e);
+      _debug('error_log_unreadable', e);
       log._entries.clear();
     }
     await log._importNativeCrashes(File('${dir.path}/$nativeCrashFileName'));
@@ -181,7 +179,7 @@ class ErrorLog {
       await file.delete();
       await flush();
     } on Object catch (e) {
-      SafeLogger.event('native_crash_unreadable', errorType: e);
+      _debug('native_crash_unreadable', e);
       try {
         await file.delete();
       } on Object {
@@ -193,7 +191,7 @@ class ErrorLog {
   /// Records [error]. [context] says where it was caught (`startup`,
   /// `flutter`, `platform`, …). Repeats of the newest entry are folded.
   void record(Object error, StackTrace? stack, {required String context}) {
-    SafeLogger.event('error_recorded_$context', errorType: error);
+    _debug('error_recorded_$context', error);
     _add(
       ErrorEntry(
         time: DateTime.now().toUtc(),
@@ -258,7 +256,7 @@ class ErrorLog {
         await tmp.writeAsString(text, flush: true);
         await tmp.rename(file.path);
       } on Object catch (e) {
-        SafeLogger.event('error_log_write_failed', errorType: e);
+        _debug('error_log_write_failed', e);
       }
     });
   }
@@ -322,5 +320,11 @@ class ErrorLog {
         .trim();
     if (out.length > _maxMessage) out = '${out.substring(0, _maxMessage)}…';
     return out;
+  }
+
+  /// Console only: the log's own problems must not be recorded in the log
+  /// (a failing write would otherwise schedule another write, forever).
+  static void _debug(String name, Object error) {
+    if (kDebugMode) debugPrint('[scanner] $name (${error.runtimeType})');
   }
 }
