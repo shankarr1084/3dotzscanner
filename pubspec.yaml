@@ -21,7 +21,7 @@ dependencies:
   material_ui: ^1.11.1            # Material widgets (split out of the Flutter SDK in 3.47)
   flutter_riverpod: ^3.5.0
   go_router: ^18.1.4
-  drift: ^2.35.4
+  drift: ^2.36.0
   sqlite3: ^3.9.1
   cunning_document_scanner: ^3.1.0
   local_auth: ^3.0.2
