@@ -42,11 +42,14 @@ class OcrIndexer {
     await idle;
   }
 
-  /// Try again after a model download or a language change. Cheap when
-  /// there's nothing to do; call on app resume.
+  /// Try again after a model download or a language change, or if the
+  /// engine was unavailable earlier (pages would otherwise stay "being
+  /// recognised" until the app restarts). Cheap when there's nothing to do;
+  /// call on app resume.
   void resume() {
-    if (!_waitingForModel) return;
+    if (!_waitingForModel && !_engineUnavailable) return;
     _waitingForModel = false;
+    _engineUnavailable = false;
     _kick();
   }
 

@@ -1,6 +1,7 @@
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:image/image.dart' as img;
 
@@ -151,8 +152,75 @@ class ImageOps {
 
   /// Downscaled copy used as the editor's working image, so live previews
   /// stay fast. Orientation is baked in and EXIF dropped.
-  Future<Uint8List> preview(Uint8List jpeg) =>
-      Isolate.run(() => _encode(_fit(_decode(jpeg), previewMaxSide)));
+  ///
+  /// The phone's own image decoder shrinks the photo while decoding, which
+  /// is many times faster than decoding a 12 MP camera photo in Dart first
+  /// (that took seconds after every capture). Photos with an EXIF rotation
+  /// keep the Dart path, so the preview is turned exactly as the saved
+  /// page (see [_decode]) and crop coordinates match.
+  Future<Uint8List> preview(Uint8List jpeg) async {
+    if (_isJpeg(jpeg) && _orientation(jpeg) <= 1) {
+      try {
+        return await _platformPreview(jpeg);
+      } on Object {
+        // Fall through to the Dart decoder.
+      }
+    }
+    return Isolate.run(() => _encode(_fit(_decode(jpeg), previewMaxSide)));
+  }
+
+  static bool _isJpeg(Uint8List b) =>
+      b.length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
+
+  /// EXIF orientation (1 = upright; 0 if absent). Reads the header only.
+  static int _orientation(Uint8List jpeg) {
+    try {
+      return img.decodeJpgExif(jpeg)?.imageIfd.orientation ?? 0;
+    } on Object {
+      return 9; // unreadable: take the Dart path
+    }
+  }
+
+  static Future<Uint8List> _platformPreview(Uint8List jpeg) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(jpeg);
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: (w, h) {
+        // Same factor on both sides: the aspect ratio is kept exactly.
+        final s = math.min(1.0, previewMaxSide / math.max(w, h));
+        return ui.TargetImageSize(
+          width: math.max(1, (w * s).round()),
+          height: math.max(1, (h * s).round()),
+        );
+      },
+    );
+    final ui.Image image;
+    try {
+      image = (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+    final ByteData? rgba;
+    final int w = image.width, h = image.height;
+    try {
+      rgba = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    } finally {
+      image.dispose();
+    }
+    if (rgba == null) throw const ImageDecodeException();
+    final pixels = rgba.buffer;
+    return Isolate.run(
+      () => _encode(
+        img.Image.fromBytes(
+          width: w,
+          height: h,
+          bytes: pixels,
+          numChannels: 4,
+          order: img.ChannelOrder.rgba,
+        ).convert(numChannels: 3),
+      ),
+    );
+  }
 
   Future<Uint8List> thumbnail(Uint8List jpeg) => Isolate.run(() {
     final src = _decode(jpeg);

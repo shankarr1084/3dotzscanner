@@ -1,14 +1,25 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/imaging/image_ops.dart';
 
-enum _Drag { topLeft, topRight, bottomLeft, bottomRight, move }
+enum _Drag {
+  topLeft,
+  topRight,
+  bottomLeft,
+  bottomRight,
+  left,
+  top,
+  right,
+  bottom,
+  move,
+}
 
 /// Shows [image] fitted into the available space with a crop rectangle on
-/// top. When [editable], the corners and the inside of the rectangle can be
-/// dragged. When [onRedact] is set instead, dragging draws a new redaction
+/// top. When [editable], the corners, the sides (to move one edge only) and
+/// the inside of the rectangle can be dragged. When [onRedact] is set instead, dragging draws a new redaction
 /// box. Coordinates are normalised to the displayed image.
 class CropOverlay extends StatefulWidget {
   const CropOverlay({
@@ -35,6 +46,9 @@ class CropOverlay extends StatefulWidget {
 class _CropOverlayState extends State<CropOverlay> {
   static const _minSize = 0.08;
   static const _handleHitRadius = 36.0;
+
+  /// How far from a side (in logical pixels) a touch still grabs it.
+  static const _edgeHitDistance = 28.0;
   _Drag? _drag;
   Offset? _redactStart, _redactEnd; // normalised, while drawing a box
 
@@ -105,6 +119,9 @@ class _CropOverlayState extends State<CropOverlay> {
       }
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
+        // Grab what was under the finger when it touched down, not where it
+        // was once the drag was recognised (up to ~18 px further).
+        dragStartBehavior: DragStartBehavior.down,
         onPanStart: widget.editable
             ? (d) => _drag = _hit(d.localPosition, dest)
             : null,
@@ -150,6 +167,18 @@ class _CropOverlayState extends State<CropOverlay> {
     for (final e in corners.entries) {
       if ((e.value - p).distance <= _handleHitRadius) return e.key;
     }
+    // Sides: the nearest one within reach, along its length.
+    final withinX = p.dx >= r.left && p.dx <= r.right;
+    final withinY = p.dy >= r.top && p.dy <= r.bottom;
+    final sides = <(_Drag, double)>[
+      if (withinY) (_Drag.left, (p.dx - r.left).abs()),
+      if (withinY) (_Drag.right, (p.dx - r.right).abs()),
+      if (withinX) (_Drag.top, (p.dy - r.top).abs()),
+      if (withinX) (_Drag.bottom, (p.dy - r.bottom).abs()),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    if (sides.isNotEmpty && sides.first.$2 <= _edgeHitDistance) {
+      return sides.first.$1;
+    }
     return r.contains(p) ? _Drag.move : null;
   }
 
@@ -177,6 +206,14 @@ class _CropOverlayState extends State<CropOverlay> {
         b = (b + dy).clamp(t + _minSize, 1.0);
       case _Drag.bottomRight:
         r = (r + dx).clamp(l + _minSize, 1.0);
+        b = (b + dy).clamp(t + _minSize, 1.0);
+      case _Drag.left:
+        l = (l + dx).clamp(0.0, r - _minSize);
+      case _Drag.right:
+        r = (r + dx).clamp(l + _minSize, 1.0);
+      case _Drag.top:
+        t = (t + dy).clamp(0.0, b - _minSize);
+      case _Drag.bottom:
         b = (b + dy).clamp(t + _minSize, 1.0);
     }
     widget.onChanged(NormalizedRect(l, t, r, b));
@@ -229,6 +266,33 @@ class _CropPainter extends CustomPainter {
         ..drawRect(Rect.fromPoints(c, c + Offset(len * sx, 5 * sy)), handle)
         ..drawRect(Rect.fromPoints(c, c + Offset(5 * sx, len * sy)), handle);
     }
+    // A bar in the middle of each side: drag it to move just that side.
+    final bar = math.min(32.0, math.min(r.width, r.height) / 3);
+    final barPaint = Paint()
+      ..color = accent
+      ..strokeWidth = 6
+      ..strokeCap = StrokeCap.round;
+    canvas
+      ..drawLine(
+        Offset(r.center.dx - bar / 2, r.top),
+        Offset(r.center.dx + bar / 2, r.top),
+        barPaint,
+      )
+      ..drawLine(
+        Offset(r.center.dx - bar / 2, r.bottom),
+        Offset(r.center.dx + bar / 2, r.bottom),
+        barPaint,
+      )
+      ..drawLine(
+        Offset(r.left, r.center.dy - bar / 2),
+        Offset(r.left, r.center.dy + bar / 2),
+        barPaint,
+      )
+      ..drawLine(
+        Offset(r.right, r.center.dy - bar / 2),
+        Offset(r.right, r.center.dy + bar / 2),
+        barPaint,
+      );
   }
 
   @override

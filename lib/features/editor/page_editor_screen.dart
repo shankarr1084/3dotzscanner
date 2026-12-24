@@ -75,10 +75,9 @@ class _PageEditorScreenState extends ConsumerState<PageEditorScreen> {
     final base = _base;
     if (base == null) return;
     final generation = ++_renderGeneration;
-    final out = await _ops.apply(
-      base,
-      _params.copyWith(crop: NormalizedRect.full),
-    );
+    final uncropped = _params.copyWith(crop: NormalizedRect.full);
+    // Nothing to apply (e.g. right after capture): show the preview as is.
+    final out = uncropped.isIdentity ? base : await _ops.apply(base, uncropped);
     final decoded = await decodeImageFromList(out);
     final size = Size(decoded.width.toDouble(), decoded.height.toDouble());
     decoded.dispose();
@@ -193,7 +192,16 @@ class _PageEditorScreenState extends ConsumerState<PageEditorScreen> {
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: _rendered == null
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 16),
+                              Text('Preparing the page…'),
+                            ],
+                          ),
+                        )
                       : CropOverlay(
                           image: MemoryImage(_rendered!),
                           imageSize: _renderedSize!,

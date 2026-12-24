@@ -194,7 +194,30 @@ Future<void> copyDocumentText(
   DocumentDetail doc,
 ) async {
   final messenger = ScaffoldMessenger.of(context);
-  final text = await ref.read(documentStoreProvider).readDocumentText(doc.id);
+  final store = ref.read(documentStoreProvider);
+  // Don't put only "(no recognised text)" placeholders on the clipboard:
+  // say why there is nothing to copy instead.
+  var anyText = false;
+  for (final p in doc.pages) {
+    if ((await store.readPageText(p.id))?.trim().isNotEmpty ?? false) {
+      anyText = true;
+      break;
+    }
+  }
+  if (!anyText) {
+    final pending = doc.pages.any((p) => p.ocrStatus == OcrStatus.pending);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          pending
+              ? 'Text is still being recognised. Try again in a moment.'
+              : 'No text was recognised in this document.',
+        ),
+      ),
+    );
+    return;
+  }
+  final text = await store.readDocumentText(doc.id);
   await const SensitiveClipboard().copy(text);
   messenger.showSnackBar(
     SnackBar(
@@ -216,15 +239,23 @@ Future<void> moveToTrashWithUndo(
   final messenger = ScaffoldMessenger.of(context);
   final store = ref.read(documentStoreProvider);
   await store.moveToTrash(ids);
-  messenger.showSnackBar(
-    SnackBar(
-      content: Text('$label moved to Recently deleted'),
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () => store.restoreFromTrash(ids),
+  // Replace the previous delete's message rather than queueing behind it,
+  // so the latest deletion is the one shown (and can be undone).
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('$label moved to Recently deleted'),
+        // A SnackBar with an action stays until dismissed by default; this
+        // one should go away by itself like the others.
+        persist: false,
+        duration: const Duration(seconds: 5),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => store.restoreFromTrash(ids),
+        ),
       ),
-    ),
-  );
+    );
 }
 
 /// Decrypts one page to a temporary file and opens the share sheet. The

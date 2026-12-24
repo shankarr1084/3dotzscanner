@@ -33,14 +33,21 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     if (!_selected.remove(id)) _selected.add(id);
   });
 
-  Future<void> _deleteSelected() async {
+  Future<void> _deleteSelected(List<DocumentSummary> list) async {
     final ids = [..._selected];
     setState(_selected.clear);
+    final title = ids.length == 1
+        ? list.where((d) => d.id == ids.single).firstOrNull?.title
+        : null;
     await moveToTrashWithUndo(
       context,
       ref,
       ids,
-      label: ids.length == 1 ? '1 document' : '${ids.length} documents',
+      label: title != null
+          ? '"$title"'
+          : ids.length == 1
+          ? '1 document'
+          : '${ids.length} documents',
     );
   }
 
@@ -254,7 +261,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       IconButton(
         tooltip: 'Delete',
         icon: const Icon(Icons.delete_outline),
-        onPressed: _deleteSelected,
+        onPressed: () => _deleteSelected(list),
       ),
     ],
   );
